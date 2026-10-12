@@ -4840,3 +4840,71 @@ require('./crafting');
   await new Promise((res) => setImmediate(res));
   assert.strictEqual(sent.length, 2, 'only bot names reach the console');
 })();
+
+(async () => { // litematic: packed states cross longs; signed sizes locate the min corner
+  const nbt = require('prismarine-nbt');
+  const {gzipSync} = require('node:zlib');
+  const {parseLitematic, billOfMaterials} = require('./schematic');
+  const xyz = (p) => ({type: 'compound', value: Object.fromEntries(Object.entries(p).map(([k, value]) => [k, {type: 'int', value}]))});
+  const palette = Array.from({length: 32}, () => ({Name: {type: 'string', value: 'minecraft:stone'}}));
+  for (const [i, name] of ['air', 'cave_air', 'void_air', 'structure_void'].entries()) palette[i].Name.value = `minecraft:${name}`;
+  palette[17] = {Name: {type: 'string', value: 'minecraft:oak_log'}, Properties: {type: 'compound', value: {axis: {type: 'string', value: 'z'}}}};
+  const region = (position, size, states) => {
+    // Pack as one integer, then slice longs independently of the reader's two-word extraction.
+    const packed = states.reduce((n, state, i) => n | (BigInt(state) << BigInt(i * 5)), 0n);
+    const longs = Array.from({length: Math.ceil(states.length * 5 / 64)}, (_, i) => {
+      const word = packed >> BigInt(i * 64);
+      return [Number(BigInt.asIntN(32, word >> 32n)), Number(BigInt.asIntN(32, word))];
+    });
+    return {type: 'compound', value: {Position: xyz(position), Size: xyz(size),
+      BlockStatePalette: {type: 'list', value: {type: 'compound', value: palette}}, BlockStates: {type: 'longArray', value: longs}}};
+  };
+  const states = Array(32).fill(0);
+  states[1] = 1; states[2] = 2; states[3] = 3;
+  states[12] = 31; states[25] = 17; states[31] = 31;
+  const neg = Array(12).fill(0); neg[0] = 17; neg[11] = 31;
+  const regions = {
+    positive: region({x: 10, y: 9, z: -5}, {x: 4, y: 2, z: 4}, states),
+    negative: region({x: -4, y: 8, z: 3}, {x: -3, y: -2, z: -2}, neg),
+  };
+  const encode = (value) => gzipSync(nbt.writeUncompressed({type: 'compound', name: '', value}));
+  const root = {Metadata: {type: 'compound', value: {Name: {type: 'string', value: 'packed test'}}}, Regions: {type: 'compound', value: regions}};
+  assert.deepStrictEqual(await parseLitematic(encode(root)), {name: 'packed test', size: {x: 20, y: 4, z: 7}, offset: {x: -6, y: 7, z: -3}, blocks: [
+    {x: 16, y: 2, z: 1, name: 'stone', props: {}},
+    {x: 17, y: 3, z: 0, name: 'oak_log', props: {axis: 'z'}},
+    {x: 19, y: 3, z: 1, name: 'stone', props: {}},
+    {x: 0, y: 0, z: 5, name: 'oak_log', props: {axis: 'z'}},
+    {x: 2, y: 1, z: 6, name: 'stone', props: {}},
+  ]});
+  await assert.rejects(parseLitematic(encode({})), /missing Regions/);
+  const bad = region({x: 0, y: 0, z: 0}, {x: 1, y: 1, z: 1}, [0]);
+  bad.value.BlockStatePalette.value.value = [];
+  await assert.rejects(parseLitematic(encode({Regions: {type: 'compound', value: {bad}}})), /bad palette/);
+  const short = region({x: 0, y: 0, z: 0}, {x: 4, y: 2, z: 4}, states);
+  short.value.BlockStates.value.pop();
+  await assert.rejects(parseLitematic(encode({Regions: {type: 'compound', value: {short}}})), /truncated BlockStates/);
+  const index = region({x: 0, y: 0, z: 0}, {x: 1, y: 1, z: 1}, [31]);
+  index.value.BlockStatePalette.value.value = palette.slice(0, 2);
+  await assert.rejects(parseLitematic(encode({Regions: {type: 'compound', value: {index}}})), /bad palette index/);
+  const empty = region({x: 0, y: 0, z: 0}, {x: 1, y: 1, z: 1}, [0]);
+  assert.deepStrictEqual(await parseLitematic(encode({Regions: {type: 'compound', value: {empty}}})), {name: '', size: {x: 0, y: 0, z: 0}, offset: {x: 0, y: 0, z: 0}, blocks: []});
+
+  const b = (name, props = {}) => ({name, props});
+  const bom = billOfMaterials([
+    b('oak_door', {half: 'lower'}), b('oak_door', {half: 'upper'}),
+    b('red_bed', {part: 'foot'}), b('red_bed', {part: 'head'}), b('stone_slab', {type: 'double'}),
+    b('wall_torch'), b('potted_poppy'), b('candle', {candles: '4'}), b('not_a_block'), b('not_a_block'),
+    b('sunflower', {half: 'upper'}),
+  ]);
+  assert.deepStrictEqual(bom, {items: {candle: 4, stone_slab: 2, flower_pot: 1, oak_door: 1, poppy: 1, red_bed: 1, torch: 1}, unknown: ['not_a_block']});
+  assert.deepStrictEqual(Object.values(bom.items), [4, 2, 1, 1, 1, 1, 1]);
+  assert.deepStrictEqual(billOfMaterials([
+    b('soul_wall_torch'), b('redstone_wall_torch'), b('oak_wall_sign'), b('oak_wall_hanging_sign'),
+    b('white_wall_banner'), b('player_wall_head'), b('skeleton_wall_skull'), b('redstone_wire'), b('tripwire'),
+    b('sea_pickle', {pickles: '3'}), b('turtle_egg', {eggs: '2'}), b('snow', {layers: '8'}),
+    ...['water', 'lava', 'fire', 'soul_fire', 'bubble_column', 'piston_head', 'moving_piston', 'frosted_ice', 'light'].map((name) => b(name)),
+  ]), {items: {snow: 8, sea_pickle: 3, turtle_egg: 2, oak_hanging_sign: 1, oak_sign: 1, player_head: 1, redstone: 1,
+    redstone_torch: 1, skeleton_skull: 1, soul_torch: 1, string: 1, white_banner: 1}, unknown: []});
+  assert.deepStrictEqual(billOfMaterials([b('zzz'), b('aaa'), b('zzz')]).unknown, ['zzz', 'aaa']);
+  console.log('schematic: packed regions and bill of materials ok');
+})().catch((e) => { console.error(e); process.exitCode = 1; });
