@@ -537,14 +537,25 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
         }
         // 2. The next cell to place: in build order, with something to click and the item at hand or in a
         // chest. The deferred ones (power, observers, pistons) wait while an earlier cell is merely held.
-        let open = 0, held = 0, next = null, late = null, repair = null;
+        let open = 0, held = 0, next = null, above = null, late = null, repair = null, nextScore = Infinity;
+        const me2 = bot.entity.position;
         const waiting = new Set();
+        // Layer by layer: only the lowest open layer and the two above it, with supports for them before
+        // anything higher, so the crew grows up with the build (it built a dropper tower to y 17 first and
+        // then searched minutes for a way up from the chests, sandbox 2026-10-13).
+        let low = Infinity;
+        for (const t of plan.targets) {
+          if (t.y >= low || t.late || skip.has(keyOf(t)) || stuck.has(keyOf(t)) || (lacking.get(t.p.item) || 0) > Date.now()) continue;
+          const h = stateAt(t.x, t.y, t.z);
+          if (h && !placing.matches(t, h, {final})) low = t.y;
+        }
+        const band = (t) => t.y <= low + 2;
         for (const t of plan.targets) {
           const k = keyOf(t);
           const h = stateAt(t.x, t.y, t.z);
           if (h && placing.matches(t, h, {final})) continue;
           open++;
-          if (!h || next || stuck.has(k)) continue;
+          if (!h || stuck.has(k)) continue;
           if (skip.has(k)) { held++; continue; }
           if (h.name === t.name) { // the right block in a wrong state (facing, rail shape): dig it, then place it again
             if (!repair && (tries.get(k) || 0) < 3) repair = t;
@@ -554,8 +565,11 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
           if (t.late && held) continue; // power last: not while an ordinary cell is only held by another bot
           if ((lacking.get(t.p.item) || 0) > Date.now()) { waiting.add(t.p.item); continue; }
           const w = t.p.ways.find((w) => solid(stateAt(t.x + w.against[0], t.y + w.against[1], t.z + w.against[2])?.name));
+          // The lowest layer first, in it the cell nearest to this bot (less walking, and a crew spreads out).
+          const score = t.y * 1e5 + (t.x - me2.x) ** 2 + (t.y - me2.y) ** 2 + (t.z - me2.z) ** 2;
           if (w && t.late) late ??= {t, w};
-          else if (w) next = {t, w};
+          else if (w && band(t) && score < nextScore) { next = {t, w}; nextScore = score; }
+          else if (w && !band(t)) above ??= {t, w};
         }
         // 3. No ordinary cell to click: a pillar under the open cell that needs the shortest one (only cells
         // that can be placed on the block below, only through air cells of the schematic, down to a solid
@@ -576,11 +590,11 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
           while (b > y - SCAFFOLD_MAX && airCell(x, b, z)) b--;
           return solid(stateAt(x, b, z)?.name) ? {x, y: b + 1, z, w: BELOW, height: y - b} : null;
         };
-        const pillarFor = (lateOnes) => {
+        const pillarFor = (lateOnes, inBand = true) => {
           let best = null;
           for (const t of plan.targets) {
             const k = keyOf(t);
-            if (t.late !== lateOnes || stuck.has(k) || skip.has(k)) continue;
+            if (t.late !== lateOnes || stuck.has(k) || skip.has(k) || (inBand && !band(t))) continue;
             const h = stateAt(t.x, t.y, t.z);
             if (!h || placing.matches(t, h, {final}) || !free(h.name)) continue;
             for (const w of t.p.ways) {
@@ -590,7 +604,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
           }
           return best && {t: {x: best.x, y: best.y, z: best.z, name: SCAFFOLD, props: {}, p: {item: SCAFFOLD, check: [], ways: [best.w]}, pillar: true, for: best.for}, w: best.w};
         };
-        next ??= pillarFor(false) || late || pillarFor(true);
+        next ??= pillarFor(false) || above || pillarFor(false, false) || late || pillarFor(true, false);
         if (next?.t.pillar && !count()[SCAFFOLD]) {
           await restock(SCAFFOLD);
           if (!count()[SCAFFOLD]) { waiting.add(SCAFFOLD); next = null; }
@@ -639,7 +653,14 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
           continue;
         }
         try {
-          await goNear(r, job, t.x, t.y, t.z, 3, {goal: new GoalBeside(t, 3), doing: `walking to place ${t.name} at ${k}`});
+          // The server takes a click up to its reach (4.5) plus a margin from the eyes: no walk when the block to
+          // click is that near (the walk into a dense site searched for minutes, sandbox 2026-10-13).
+          const feet = bot.entity.position.floored();
+          const inCell = feet.x === t.x && feet.z === t.z && (feet.y === t.y || feet.y === t.y - 1);
+          const eye = bot.entity.position.offset(0, 1.62, 0);
+          if (inCell || eye.distanceTo(v(t).offset(w.against[0] + 0.5, w.against[1] + 0.5, w.against[2] + 0.5)) > 4.5) {
+            await goNear(r, job, t.x, t.y, t.z, 4, {goal: new GoalBeside(t, 4), doing: `walking to place ${t.name} at ${k}`});
+          }
           guard(job);
           const item = bot.inventory.items().find((i) => i.name === t.p.item);
           if (!item) continue;
