@@ -44,13 +44,15 @@ function planMaterials(items, {version = '26.1', have = {}} = {}) {
     else if (SMELT[item]) {
       const from = SMELT[item], input = choose(from, missing, next);
       if (input) best = {kind: 'smelt', cost: input.cost + Math.ceil(missing / 8), ingredients: {[from]: 1}, per: 1};
-    } else for (const r of data.recipes[data.itemsByName[item]?.id] || []) {
+    } else for (const [pass, r] of (data.recipes[data.itemsByName[item]?.id] || []).flatMap((r) => [[0, r], [1, r]])) {
       const ingredients = ingredientsOf(r);
       if (!ingredients || !Object.keys(ingredients).length) continue;
-      // Do not unpack slabs/blocks into the material used to make them.
-      if (Object.keys(ingredients).length === 1 && r.result.count > 1 &&
+      // Unpacking a block into the material it is made of (iron_block -> iron_ingot) only when nothing
+      // else makes the item (iron_ingot -> iron_nugget): the second pass, and only if the first found none.
+      const unpack = Object.keys(ingredients).length === 1 && r.result.count > 1 &&
         (data.recipes[data.itemsByName[Object.keys(ingredients)[0]]?.id] || []).some((back) =>
-          cells(back).includes(data.itemsByName[item]?.id))) continue;
+          cells(back).includes(data.itemsByName[item]?.id));
+      if (unpack !== (pass === 1) || (pass === 1 && best)) continue;
       const crafts = Math.ceil(missing / r.result.count);
       const parts = Object.entries(ingredients).map(([name, n]) => choose(name, n * crafts, next));
       if (parts.some((p) => !p)) continue;

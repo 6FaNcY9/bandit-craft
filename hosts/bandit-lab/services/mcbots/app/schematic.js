@@ -1,7 +1,7 @@
 'use strict';
 const nbt = require('prismarine-nbt');
 const mcData = require('minecraft-data');
-const {itemOf} = require('./placing');
+const {itemOf, placement, skip, DIRS} = require('./placing');
 
 const AIR = new Set(['air', 'cave_air', 'void_air', 'structure_void']);
 const SKIP = new Set([...AIR, 'water', 'lava', 'fire', 'soul_fire', 'bubble_column', 'piston_head', 'moving_piston', 'frosted_ice', 'light']);
@@ -76,4 +76,75 @@ function billOfMaterials(blocks, version = '26.1') {
   return {items: Object.fromEntries(sorted(items)), unknown: sorted(unknown).map(([name]) => name)};
 }
 
-module.exports = {parseLitematic, billOfMaterials};
+const byPosition = (a, b) => a.y - b.y || a.z - b.z || a.x - b.x;
+
+function placeSchematic(parsed, {origin, rotation = 0, mirror = 'none'}) {
+  if (![0, 90, 180, 270].includes(rotation)) throw new Error('schematic: invalid rotation');
+  if (!['none', 'left_right', 'front_back'].includes(mirror)) throw new Error('schematic: invalid mirror');
+  const transform = (x, z) => {
+    if (mirror === 'left_right') z = -z;
+    if (mirror === 'front_back') x = -x;
+    return rotation === 90 ? [-z, x] : rotation === 180 ? [-x, -z] : rotation === 270 ? [z, -x] : [x, z];
+  };
+  const horizontal = ['north', 'east', 'south', 'west'];
+  const direction = (d) => {
+    if (!horizontal.includes(d)) return d;
+    const [x, , z] = DIRS[d], [tx, tz] = transform(x, z);
+    return horizontal.find((key) => DIRS[key][0] === tx && DIRS[key][2] === tz);
+  };
+  const flip = (v) => v === 'left' ? 'right' : v === 'right' ? 'left' : v;
+  return parsed.blocks.map((b) => {
+    const [x, z] = transform(b.x + parsed.offset.x, b.z + parsed.offset.z);
+    const props = {}, name = b.name.replace(/^minecraft:/, '');
+    for (const [key, value] of Object.entries(b.props || {})) props[horizontal.includes(key) ? direction(key) : key] = value;
+    if (props.facing) props.facing = direction(props.facing);
+    if (rotation % 180 && ['x', 'z'].includes(props.axis)) props.axis = props.axis === 'x' ? 'z' : 'x';
+    if (/rail$/.test(name) && props.shape) {
+      if (props.shape.startsWith('ascending_')) props.shape = `ascending_${direction(props.shape.slice(10))}`;
+      else {
+        const dirs = props.shape.split('_').map(direction);
+        if (dirs.includes('north') && dirs.includes('south')) props.shape = 'north_south';
+        else if (dirs.includes('east') && dirs.includes('west')) props.shape = 'east_west';
+        else props.shape = `${dirs.includes('south') ? 'south' : 'north'}_${dirs.includes('east') ? 'east' : 'west'}`;
+      }
+    }
+    if (mirror !== 'none') {
+      if ((name === 'chest' || name === 'trapped_chest') && props.type) props.type = flip(props.type);
+      if (/_door$/.test(name) && props.hinge) props.hinge = flip(props.hinge);
+      if (/_stairs$/.test(name) && /^(inner|outer)_(left|right)$/.test(props.shape)) {
+        const [part, side] = props.shape.split('_');
+        props.shape = `${part}_${flip(side)}`;
+      }
+    }
+    if (Object.hasOwn(props, 'rotation')) {
+      let r = Number(props.rotation);
+      if (mirror === 'left_right') r = 16 - r;
+      if (mirror === 'front_back') r = 8 - r;
+      props.rotation = String((r + rotation / 90 * 4 + 16) % 16);
+    }
+    return {x: origin.x + x, y: origin.y + b.y + parsed.offset.y, z: origin.z + z, name: b.name, props};
+  }).sort(byPosition);
+}
+
+function buildOrder(targets) {
+  const rest = [], last = [], unsupported = [], deferred = new Set();
+  const power = new Set(['redstone_block', 'redstone_torch', 'redstone_wall_torch', 'lever', 'observer',
+    'piston', 'sticky_piston', 'daylight_detector', 'tripwire_hook']);
+  const attachments = new Set(['redstone_wire', 'repeater', 'comparator', 'torch', 'wall_torch', 'soul_torch',
+    'soul_wall_torch', 'ladder', 'lantern', 'soul_lantern']);
+  const nameOf = (b) => b.name.replace(/^minecraft:/, '');
+  const attached = (b) => attachments.has(nameOf(b)) || /rail$|_(button|carpet|trapdoor)$/.test(nameOf(b));
+  let skipped = 0;
+  for (const b of targets) {
+    if (skip(b.name, b.props)) { skipped++; continue; }
+    if (placement(b.name, b.props) === null) { unsupported.push({x: b.x, y: b.y, z: b.z, name: b.name}); continue; }
+    if (power.has(nameOf(b)) || /_pressure_plate$/.test(nameOf(b))) last.push(b);
+    else rest.push(b);
+  }
+  rest.sort((a, b) => a.y - b.y || Number(attached(a)) - Number(attached(b)) || a.z - b.z || a.x - b.x);
+  last.sort(byPosition);
+  for (const b of last) deferred.add(`${b.x},${b.y},${b.z}`);
+  return {order: [...rest, ...last], deferred, unsupported: unsupported.sort(byPosition), skipped};
+}
+
+module.exports = {parseLitematic, billOfMaterials, placeSchematic, buildOrder};
