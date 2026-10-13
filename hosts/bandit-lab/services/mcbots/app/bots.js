@@ -189,7 +189,7 @@ const VALIDATE = {
     if (![0, 90, 180, 270].includes(a.rotation ?? 0)) throw new Error('rotation must be 0, 90, 180 or 270');
     if (!['none', 'left_right', 'front_back'].includes(a.mirror ?? 'none')) throw new Error('mirror must be none, left_right or front_back');
     const chests = a.chests ?? [];
-    if (!Array.isArray(chests) || chests.length > 16) throw new Error('chests must be a list of at most 16 x,y,z');
+    if (!Array.isArray(chests) || chests.length > 64) throw new Error('chests must be a list of at most 64 x,y,z');
     return {file: a.file, origin: xyz(a.origin || {}), rotation: a.rotation ?? 0, mirror: a.mirror ?? 'none', chests: chests.map(xyz)};
   },
   // Kill (shear) `count` animals of one kind within `radius` of x,y,z and pick the drops up.

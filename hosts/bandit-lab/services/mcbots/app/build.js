@@ -439,6 +439,30 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
       return have;
     };
 
+    // Take up to n of an item from the material chests in order, skipping chests found without it (a crew
+    // restocks there, so that memory is dropped every 5 minutes).
+    const noneIn = new Set();
+    let noneSince = Date.now();
+    async function take(item, n, doing) {
+      if (Date.now() - noneSince > 300000) { noneIn.clear(); noneSince = Date.now(); }
+      for (const c of chests) {
+        const left = n - (count()[item] || 0);
+        if (left <= 0) return;
+        const ck = `${c.x},${c.y},${c.z}|${item}`;
+        if (noneIn.has(ck)) continue;
+        job.t.doing = doing(left);
+        try {
+          await withdraw(r, job, item, left, c);
+        } catch (e) {
+          guard(job);
+          // A chest the bot finds no way to (high up in the build) is tried again later, from elsewhere.
+          if (/could not reach/.test(e.message)) { r.emit?.('info', `${e.message.slice(0, 100)}: building on with what it has`); return; }
+          if (!/^no .+ in the chest/.test(e.message)) throw e;
+        }
+        if (n - (count()[item] || 0) > 0) noneIn.add(ck);
+      }
+    }
+
     // Fill the inventory with what the next open cells take, from the material chests in order.
     async function restock(want) {
       const used = bot.inventory.items().length;
@@ -462,20 +486,50 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
       if (!need.has(want)) need.set(want, 1);
       if ((count()[SCAFFOLD] || 0) < 32) need.set(SCAFFOLD, Math.max(need.get(SCAFFOLD) || 0, 64)); // to climb and to prop
       for (const [item, n] of need) {
-        for (const c of chests) {
-          const left = n - (count()[item] || 0);
-          if (left <= 0) break;
-          job.t.doing = `taking ${left} ${item} for the build`;
-          try {
-            await withdraw(r, job, item, left, c);
-          } catch (e) {
-            guard(job);
-            if (!/^no .+ in the chest/.test(e.message)) throw e;
-          }
-        }
+        await take(item, n, (left) => `taking ${left} ${item} for the build`);
         if (!count()[item]) lacking.set(item, Date.now() + 300000);
       }
     }
+
+    // Put a container's schematic contents in (a sorter's filter items), what is missing by item. Chests and
+    // shulker boxes right after they are placed (a solid block on top keeps a chest shut), hoppers, droppers
+    // and the rest at the end, once the redstone that locks them stands (else they pass the items on).
+    // A double chest is filled for both halves: the window shows both.
+    const CW = {north: 'east', east: 'south', south: 'west', west: 'north'}, CCW = {north: 'west', west: 'south', south: 'east', east: 'north'};
+    const filled = new Set();
+    async function fill(t) {
+      const k = keyOf(t);
+      const want = new Map();
+      const add = (items) => { for (const it of items || []) want.set(it.name, (want.get(it.name) || 0) + it.count); };
+      add(t.items);
+      const side = {left: CW, right: CCW}[t.props.type]?.[t.props.facing];
+      const partner = side && plan.byKey.get(keyOf(v(t).offset(...placing.DIRS[side])));
+      if (partner && stateAt(partner.x, partner.y, partner.z)?.props?.type === t.props.type) add(partner.items);
+      for (const [item, n] of want) await take(item, n, (left) => `taking ${left} ${item} to fill ${t.name} at ${k}`);
+      const eye = bot.entity.position.offset(0, 1.62, 0);
+      if (eye.distanceTo(v(t).offset(0.5, 0.5, 0.5)) > 4.5) await goNear(r, job, t.x, t.y, t.z, 4, {goal: new GoalBeside(t, 4), doing: `walking to fill ${t.name} at ${k}`});
+      guard(job);
+      job.t.doing = `filling ${t.name} at ${k}`;
+      const win = await bot.openContainer(bot.blockAt(v(t)));
+      const missing = [];
+      try {
+        for (const [item, n] of want) {
+          const have = win.containerItems().filter((i) => i.name === item).reduce((a, i) => a + i.count, 0);
+          const give = Math.min(n - have, count()[item] || 0);
+          if (give > 0) await win.deposit(bot.registry.itemsByName[item].id, null, give);
+          if (n - have - give > 0) missing.push(`${n - have - give} ${item}`);
+        }
+      } finally {
+        win.close();
+      }
+      if (missing.length) {
+        lacking.set(missing[0].split(' ')[1], Date.now() + 300000);
+        throw new Error(`missing material to fill ${t.name} at ${k}: ${missing.join(', ')}`);
+      }
+      filled.add(k);
+      lastProgress = Date.now();
+    }
+    const fillsNow = (t) => /(^|_)chest$|shulker_box$/.test(t.name);
 
     try {
       mv.exclusionAreasBreak.push(vetoBreak);
@@ -528,7 +582,10 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
           } catch (e) {
             guard(job);
             if (!/^unsafe: |could not reach|Digging aborted|needs a tool/.test(e.message)) throw e;
-            skip.set(clear.k, Date.now() + 30000);
+            // Three failed tries: left until the end (walled in by the build, it searched for minutes).
+            const n = (tries.get(clear.k) || 0) + 1;
+            tries.set(clear.k, n);
+            skip.set(clear.k, Date.now() + (n >= 3 && !allPlaced ? 3600000 : 30000));
             stalled(`could not clear ${clear.name} at ${clear.x} ${clear.y} ${clear.z}: ${e.message.slice(0, 80)}`);
           } finally {
             r.world?.release(r.name, k);
@@ -616,6 +673,19 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
         job.progress = `placed ${total - open}/${total}${final ? ' (final check)' : ''}`;
         if (!open) {
           if (!final) { final = true; continue; } // all placed: check rail shapes and double chests once more
+          const unfilled = plan.targets.filter((t) => t.items && !filled.has(keyOf(t)) && !skip.has(keyOf(t)));
+          if (unfilled.length) {
+            const t = unfilled.find((u) => !fillsNow(u)) || unfilled[0];
+            try {
+              await fill(t);
+            } catch (e) {
+              guard(job);
+              skip.set(keyOf(t), Date.now() + 60000);
+              if (/^missing material/.test(e.message)) stalled(e.message);
+              else r.emit?.('info', e.message.slice(0, 160));
+            }
+            continue;
+          }
           job.noop = first;
           if (stuck.size) r.emit?.('info', `schematic done; ${stuck.size} cells in the way were left (not ours): ${[...stuck].slice(0, 3).map(([k, n]) => `${n} at ${k}`).join(', ')}`);
           return;
@@ -695,7 +765,10 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
             continue;
           }
           if (h?.name === t.name) placed.add(k);
-          if (h && placing.matches(t, h)) lastProgress = Date.now();
+          if (h && placing.matches(t, h)) {
+            lastProgress = Date.now();
+            if (t.items && fillsNow(t)) await fill(t).catch((e) => { guard(job); r.emit?.('info', e.message.slice(0, 160)); });
+          }
           else skip.set(k, Date.now() + 30000); // try the others, then again (or dig it out: the repair)
         } catch (e) {
           guard(job);
