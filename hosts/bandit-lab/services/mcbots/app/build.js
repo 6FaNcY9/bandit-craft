@@ -512,6 +512,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
     // never to one seen without it (three bots walked all 57 filler chests for one item, sandbox 2026-10-13).
     const stock = CHEST_STOCK;
     const ckOf = (c) => chestKey(dim, c);
+    const forgetChestHere = (c) => CHEST_STOCK.delete(ckOf(c));
     const note = (c, win) => noteChest(dim, c, win);
     const holds = (c, item) => {
       const s = stock.get(ckOf(c));
@@ -614,6 +615,13 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
       const side = {left: CW, right: CCW}[t.props.type]?.[t.props.facing];
       const partner = side && plan.byKey.get(keyOf(v(t).offset(...placing.DIRS[side])));
       if (partner && stateAt(partner.x, partner.y, partner.z)?.props?.type === t.props.type) add(partner.items);
+      // Room first: 27 shears are 27 slots, and a bot full of build blocks carried 9 a trip.
+      const slots = [...want].reduce((sum, [item, n]) => sum + Math.ceil(Math.max(0, n - (count()[item] || 0)) / (bot.registry.itemsByName[item]?.stackSize || 64)), 0);
+      if (36 - bot.inventory.items().length - RESERVE_SLOTS < slots && chests.length) {
+        job.t.doing = `making room to fill ${t.name} at ${k}`;
+        await deposit(r, job, chests[0]).catch((e) => { guard(job); r.emit?.('info', `could not make room: ${e.message.slice(0, 80)}`); });
+        forgetChestHere(chests[0]);
+      }
       for (const [item, n] of want) await take(item, n, (left) => `taking ${left} ${item} to fill ${t.name} at ${k}`);
       const eye = bot.entity.position.offset(0, 1.62, 0);
       if (eye.distanceTo(v(t).offset(0.5, 0.5, 0.5)) > 4.5) await goNear(r, job, t.x, t.y, t.z, 4, {goal: new GoalBeside(t, 4), doing: `walking to fill ${t.name} at ${k}`});
