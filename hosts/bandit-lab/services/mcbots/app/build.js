@@ -578,7 +578,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
       const used = bot.inventory.items().length;
       let slots = 36 - used - RESERVE_SLOTS;
       if (slots < 2 && chests.length) {
-        await deposit(r, job, chests[0]);
+        await deposit(r, job, chests[0]).catch((e) => { guard(job); r.emit?.('info', `could not make room: ${e.message.slice(0, 80)}`); });
         slots = 36 - bot.inventory.items().length - RESERVE_SLOTS;
       }
       const need = new Map();
