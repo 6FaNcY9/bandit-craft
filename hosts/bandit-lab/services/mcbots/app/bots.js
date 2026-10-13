@@ -952,10 +952,26 @@ function guardDigs(runner, bot) {
     return why ? Promise.reject(new Error(why)) : nativeDig(block, ...rest);
   };
   // Block and entity activation (bone meal, a bed, shears) look first too; only Stop matters there (R5-1).
+  // mineflayer's openBlock (openContainer) calls activateBlock without awaiting it: a refusal there was an
+  // unhandled rejection and ended the whole process (a schematic job replaced while it opened a chest,
+  // sandbox 2026-10-13). It counts as handled; whoever awaits the promise still gets the error.
   for (const fn of ['activateBlock', 'activateEntity', 'activateEntityAt']) {
     if (!bot[fn]) continue;
     const native = withLook('Activating', bot[fn].bind(bot), () => null);
-    bot[fn] = (...args) => (runner.current?.cancelled ? Promise.reject(new Error('Activating aborted: the job was stopped')) : native(...args));
+    bot[fn] = (...args) => {
+      const p = runner.current?.cancelled ? Promise.reject(new Error('Activating aborted: the job was stopped')) : native(...args);
+      p?.catch?.(() => {});
+      return p;
+    };
+  }
+  // ... and then waits for a window that never opens: give up after 10 s.
+  if (bot.openContainer) {
+    const open = bot.openContainer.bind(bot);
+    bot.openContainer = (...args) => {
+      let timer;
+      return Promise.race([open(...args), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('the container did not open within 10 s')), 10000); })])
+        .finally(() => clearTimeout(timer));
+    };
   }
   const nativePlace = withLook('Placing', placeBlock, placeRefusal);
   bot.placeBlock = (ref, face, ...rest) => {

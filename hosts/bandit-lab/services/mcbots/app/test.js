@@ -5269,3 +5269,27 @@ require('./crafting');
   assert.deepStrictEqual(placeSchematic(s, {origin: {x: 5, y: 6, z: 7}})[0].items, want);
   console.log('schematic: container contents ok');
 })().catch((e) => { console.error(e); process.exitCode = 1; });
+
+// guardDigs: mineflayer's openContainer calls activateBlock without awaiting it; a refusal for a stopped
+// job must not be an unhandled rejection (it ended the whole process, sandbox 2026-10-13).
+(async () => {
+  const assert = require('node:assert/strict');
+  const {guardDigs} = require('./bots');
+  const {Vec3} = require('vec3');
+  const unhandled = [];
+  const onUnhandled = (e) => unhandled.push(e);
+  process.on('unhandledRejection', onUnhandled);
+  const bot = {dig: async () => {}, equip: async () => {}, placeBlock: async () => {}, entity: {position: new Vec3(0, 62, 0)},
+    blockAt: () => null, activateBlock: async () => 'clicked', openContainer: async () => 'window'};
+  const runner = {current: {cancelled: false}, protectedAreas: []};
+  guardDigs(runner, bot);
+  assert.strictEqual(await bot.activateBlock({}), 'clicked');
+  assert.strictEqual(await bot.openContainer({}), 'window');
+  runner.current.cancelled = true;
+  bot.activateBlock({}); // not awaited, as mineflayer's openBlock does
+  await assert.rejects(bot.activateBlock({}), /Activating aborted/); // an awaiting caller still sees it
+  await new Promise((r) => setImmediate(r));
+  process.off('unhandledRejection', onUnhandled);
+  assert.deepStrictEqual(unhandled, []);
+  console.log('guardDigs: refused activations are handled');
+})().catch((e) => { console.error(e); process.exitCode = 1; });
