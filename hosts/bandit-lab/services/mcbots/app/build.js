@@ -603,6 +603,15 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
         guard(job);
         const now = Date.now();
         for (const [k, until] of skip) if (until < now) skip.delete(k);
+        // Far away (after a respawn at world spawn): walk to the site first, it is not even loaded.
+        const cx = Math.floor((lo.x + hi.x) / 2), cz = Math.floor((lo.z + hi.z) / 2);
+        if (!bot.blockAt(new Vec3(cx, lo.y, cz))) {
+          await goNear(r, job, cx, lo.y, cz, 8, {doing: `walking to the build site at ${cx} ${lo.y} ${cz}`}).catch((e) => {
+            guard(job);
+            if (!/could not reach/.test(e.message)) throw e; // a long way goes in legs: the next loop walks on
+          });
+          continue;
+        }
         // 1. The site, top down: ground, trees and wrong blocks of ours come out of cells that are air
         // in the schematic or hold another block there. Anything else is the owner's: reported, never dug.
         // Each bot takes the cell of the top layer nearest to it, so a crew spreads out (in scan order all
