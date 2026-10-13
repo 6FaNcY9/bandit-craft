@@ -1,6 +1,7 @@
 'use strict';
 const nbt = require('prismarine-nbt');
 const mcData = require('minecraft-data');
+const {itemOf} = require('./placing');
 
 const AIR = new Set(['air', 'cave_air', 'void_air', 'structure_void']);
 const SKIP = new Set([...AIR, 'water', 'lava', 'fire', 'soul_fire', 'bubble_column', 'piston_head', 'moving_piston', 'frosted_ice', 'light']);
@@ -63,8 +64,7 @@ function billOfMaterials(blocks, version = '26.1') {
   const items = new Map(), unknown = new Map();
   for (const {name, props = {}} of blocks) {
     if (SKIP.has(name) || props.half === 'upper' || props.part === 'head') continue;
-    const item = name.replace(/_wall_(torch|sign|hanging_sign|banner|head|skull)$/, '_$1').replace(/^wall_torch$/, 'torch');
-    const mapped = item === 'redstone_wire' ? 'redstone' : item === 'tripwire' ? 'string' : item;
+    const mapped = itemOf(name);
     const count = /_slab$/.test(name) && props.type === 'double' ? 2 : Number(props.candles ?? props.pickles ?? props.eggs ?? (name === 'snow' ? props.layers : undefined) ?? 1);
     const parts = name.startsWith('potted_') ? ['flower_pot', name.slice(7)] : [mapped];
     for (const part of parts) {

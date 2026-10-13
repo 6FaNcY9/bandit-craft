@@ -4981,3 +4981,126 @@ require('./crafting');
   assert.throws(() => plan({}, {version: 'not-a-version'}), /unsupported Minecraft version/);
   console.log('recipes: material plans ok');
 }
+
+{
+  const assert = require('node:assert/strict');
+  const placing = require('./placing');
+  const {placement, skip, matches, itemOf, YAW, DIRS} = placing;
+  assert.deepStrictEqual(Object.keys(placing).sort(), ['DIRS', 'YAW', 'itemOf', 'matches', 'placement', 'skip']);
+  assert.deepStrictEqual(YAW, {north: 0, west: Math.PI / 2, south: Math.PI, east: 3 * Math.PI / 2});
+  assert.deepStrictEqual(DIRS, {north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0], up: [0, 1, 0], down: [0, -1, 0]});
+  const all = [
+    {against: [0, -1, 0], face: [0, 1, 0], cursor: null, look: null},
+    {against: [1, 0, 0], face: [-1, 0, 0], cursor: null, look: null},
+    {against: [-1, 0, 0], face: [1, 0, 0], cursor: null, look: null},
+    {against: [0, 0, 1], face: [0, 0, -1], cursor: null, look: null},
+    {against: [0, 0, -1], face: [0, 0, 1], cursor: null, look: null},
+    {against: [0, 1, 0], face: [0, -1, 0], cursor: null, look: null},
+  ];
+  const bottom = [all[0],
+    {...all[1], cursor: [0, 0.25, 0.5]}, {...all[2], cursor: [1, 0.25, 0.5]},
+    {...all[3], cursor: [0.5, 0.25, 0]}, {...all[4], cursor: [0.5, 0.25, 1]},
+  ];
+  const top = [
+    {...all[1], cursor: [0, 0.75, 0.5]}, {...all[2], cursor: [1, 0.75, 0.5]},
+    {...all[3], cursor: [0.5, 0.75, 0]}, {...all[4], cursor: [0.5, 0.75, 1]}, all[5],
+  ];
+  const looking = (ways, look) => ways.map((w) => ({...w, look}));
+  const again = {against: [0, 0, 0], face: [0, 1, 0], cursor: null, look: null};
+  const cases = [
+    ['oak_log', {axis: 'x'}, ['axis'], [all[1], all[2]]],
+    ['oak_log', {axis: 'y'}, ['axis'], [all[0], all[5]]],
+    ['oak_log', {axis: 'z'}, ['axis'], [all[3], all[4]]],
+    ['oak_slab', {type: 'bottom'}, ['type'], bottom],
+    ['oak_slab', {type: 'top'}, ['type'], top],
+    ['oak_slab', {type: 'double'}, ['type'], bottom, again],
+    ['oak_trapdoor', {facing: 'north', half: 'top'}, ['facing', 'half'],
+      [{...all[3], cursor: [0.5, 0.75, 0]}, {...all[5], look: 'south'}]],
+    ['oak_trapdoor', {facing: 'east', half: 'bottom'}, ['facing', 'half'],
+      [{...all[0], look: 'west'}, {...all[2], cursor: [1, 0.25, 0.5]}]],
+    ['furnace', {facing: 'east', lit: 'true'}, ['facing'], looking(all, 'west')],
+    ['barrel', {facing: 'up'}, ['facing'], looking(all, 'down')],
+    ['barrel', {facing: 'down'}, ['facing'], looking(all, 'up')],
+    ['oak_fence_gate', {facing: 'south'}, ['facing'], looking(all, 'south')],
+    ['campfire', {facing: 'west'}, ['facing'], looking(all, 'west')],
+    ['soul_campfire', {facing: 'east'}, ['facing'], looking(all, 'east')],
+    ['red_bed', {part: 'foot', facing: 'north'}, ['facing'], looking([all[0]], 'north')],
+    ['wall_torch', {facing: 'west'}, ['facing'], [all[1]]],
+    ['soul_wall_torch', {facing: 'north'}, ['facing'], [all[3]]],
+    ['redstone_wall_torch', {facing: 'east', lit: 'false'}, ['facing'], [all[2]]],
+    ['torch', {}, [], [all[0]]], ['soul_torch', {}, [], [all[0]]], ['redstone_torch', {lit: 'true'}, [], [all[0]]],
+    ['lantern', {hanging: 'true'}, ['hanging'], [all[5]]],
+    ['lantern', {hanging: 'false'}, ['hanging'], [all[0]]],
+    ['soul_lantern', {hanging: 'true'}, ['hanging'], [all[5]]],
+    ['ladder', {facing: 'south'}, ['facing'], [all[4]]],
+    ['white_carpet', {}, [], [all[0]]], ['oak_pressure_plate', {powered: 'true'}, [], [all[0]]],
+    ['flower_pot', {}, [], [all[0]]], ['glass', {}, [], all],
+    ['oak_fence', {north: 'true', south: 'false', east: 'false', west: 'true', waterlogged: 'false'}, [], all],
+    ['oak_leaves', {persistent: 'true', distance: '1'}, [], all],
+  ];
+  for (const facing of ['north', 'south', 'east', 'west']) for (const half of ['bottom', 'top']) {
+    cases.push(['oak_stairs', {facing, half, shape: 'straight', waterlogged: 'false'}, ['facing', 'half'], looking(half === 'top' ? top : bottom, facing)]);
+  }
+  for (const [facing, left, right] of [
+    ['north', [0.25, 1, 0.5], [0.75, 1, 0.5]], ['south', [0.75, 1, 0.5], [0.25, 1, 0.5]],
+    ['east', [0.5, 1, 0.25], [0.5, 1, 0.75]], ['west', [0.5, 1, 0.75], [0.5, 1, 0.25]],
+  ]) for (const [hinge, cursor] of [['left', left], ['right', right]]) {
+    cases.push(['oak_door', {facing, half: 'lower', hinge}, ['facing', 'half'], [{...all[0], cursor, look: facing}]]);
+  }
+  for (const name of ['smoker', 'blast_furnace', 'chest', 'trapped_chest', 'ender_chest', 'carved_pumpkin',
+    'jack_o_lantern', 'loom', 'stonecutter', 'lectern', 'beehive', 'bee_nest', 'chiseled_bookshelf',
+    'end_portal_frame', 'blue_glazed_terracotta']) cases.push([name, {facing: 'north'}, ['facing'], looking(all, 'south')]);
+  for (const [name, props, check, ways, second] of cases) {
+    const expected = {item: itemOf(name), check, ways, ...(second ? {again: second} : {})};
+    assert.deepStrictEqual(placement(name, props), expected, `${name} ${JSON.stringify(props)}`);
+    assert.deepStrictEqual(placement(`minecraft:${name}`, props), expected);
+    for (const w of ways) {
+      assert.ok(w.cursor === null || w.cursor.every((v) => v >= 0 && v <= 1));
+      assert.deepStrictEqual(w.face, w.against.map((v) => v ? -v : 0));
+    }
+  }
+  for (const [name, props] of [
+    ['oak_sign', {rotation: '0'}], ['stone_button', {face: 'wall', facing: 'north'}],
+    ['repeater', {facing: 'north'}], ['rail', {shape: 'north_south'}], ['hopper', {facing: 'down'}],
+    ['white_shulker_box', {}], ['candle', {}], ['sea_pickle', {}], ['stone', {candles: '2'}],
+    ['stone', {pickles: '2'}], ['stone', {rotation: '0'}], ['bell', {attachment: 'floor'}],
+    ['redstone_wire', {}], ['comparator', {}], ['piston', {}], ['sticky_piston', {}], ['observer', {}],
+    ['dispenser', {}], ['dropper', {}], ['crafter', {}], ['powered_rail', {}], ['oak_wall_sign', {}],
+    ['white_banner', {}], ['vine', {}], ['scaffolding', {}], ['anvil', {}], ['chipped_anvil', {}],
+    ['damaged_anvil', {}], ['stone', {facing: 'north'}], ['stone', {half: 'bottom'}],
+    ['stone', {type: 'left'}], ['stone', {hinge: 'left'}], ['stone', {part: 'foot'}],
+    ['oak_log', {axis: 'bad'}], ['oak_stairs', {facing: 'up', half: 'bottom'}],
+  ]) assert.strictEqual(placement(name, props), null, name);
+  for (const [name, props] of [['oak_door', {half: 'upper'}], ['red_bed', {part: 'head'}], ['tall_grass', {half: 'upper'}]]) {
+    assert.strictEqual(skip(name, props), true);
+    assert.strictEqual(skip(`minecraft:${name}`, props), true);
+    assert.strictEqual(placement(name, props), null);
+  }
+  for (const [name, props] of [['oak_door', {half: 'lower'}], ['red_bed', {part: 'foot'}], ['glass', {}]]) assert.strictEqual(skip(name, props), false);
+  assert.strictEqual(skip('stone'), false);
+  assert.deepStrictEqual(placement('glass'), {item: 'glass', check: [], ways: all});
+  const b = (name, props = {}) => ({name, props});
+  for (const [want, have] of [
+    [b('oak_stairs', {facing: 'north', half: 'bottom', shape: 'straight'}), b('oak_stairs', {facing: 'north', half: 'bottom', shape: 'inner_left', waterlogged: 'true'})],
+    [b('oak_fence', {north: 'true'}), b('minecraft:oak_fence', {north: 'false'})],
+    [b('minecraft:glass', {waterlogged: 'false'}), b('glass', {waterlogged: 'true'})],
+    [b('lantern', {hanging: 'true'}), b('lantern', {hanging: true})],
+    [b('oak_door', {facing: 'east', half: 'lower', hinge: 'left'}), b('oak_door', {facing: 'east', half: 'lower', hinge: 'right'})],
+  ]) assert.strictEqual(matches(want, have), true);
+  for (const [want, have] of [
+    [b('oak_log', {axis: 'x'}), b('oak_log', {axis: 'z'})],
+    [b('oak_slab', {type: 'double'}), b('oak_slab', {type: 'bottom'})],
+    [b('oak_stairs', {facing: 'north', half: 'bottom'}), b('oak_stairs', {facing: 'south', half: 'bottom'})],
+    [b('oak_stairs', {facing: 'north', half: 'bottom'}), b('oak_stairs', {facing: 'north', half: 'top'})],
+    [b('lantern', {hanging: 'true'}), b('lantern', {hanging: 'false'})],
+    [b('glass'), b('stone')], [b('oak_sign', {rotation: '0'}), b('oak_sign', {rotation: '0'})],
+  ]) assert.strictEqual(matches(want, have), false);
+  for (const [name, item] of [['wall_torch', 'torch'], ['soul_wall_torch', 'soul_torch'], ['oak_wall_sign', 'oak_sign'],
+    ['oak_wall_hanging_sign', 'oak_hanging_sign'], ['white_wall_banner', 'white_banner'],
+    ['player_wall_head', 'player_head'], ['skeleton_wall_skull', 'skeleton_skull'],
+    ['redstone_wire', 'redstone'], ['tripwire', 'string'], ['stone', 'stone']]) {
+    assert.strictEqual(itemOf(name), item);
+    assert.strictEqual(itemOf(`minecraft:${name}`), item);
+  }
+  console.log('placing: block states ok');
+}
