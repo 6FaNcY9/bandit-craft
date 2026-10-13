@@ -362,8 +362,9 @@ function schematicPlan(dir, {file, origin, rotation = 0, mirror = 'none'}) {
       const lo = {x: Infinity, y: Infinity, z: Infinity}, hi = {x: -Infinity, y: -Infinity, z: -Infinity};
       for (const c of cells) for (const ax of ['x', 'y', 'z']) { lo[ax] = Math.min(lo[ax], c[ax]); hi[ax] = Math.max(hi[ax], c[ax]); }
       const targets = order.map((t) => ({...t, p: placing.placement(t.name, t.props), late: deferred.has(keyOf(t))}));
-      // leave: cells to clear that failed three times, for the whole crew until the end
-      return {targets, byKey: new Map(targets.map((t) => [keyOf(t), t])), cells: new Set(cells.map(keyOf)), unsupported, lo, hi, leave: new Set()};
+      // leave: cells to clear that failed three times, later: chests to fill no bot reached three times;
+      // both for the whole crew, until the end
+      return {targets, byKey: new Map(targets.map((t) => [keyOf(t), t])), cells: new Set(cells.map(keyOf)), unsupported, lo, hi, leave: new Set(), later: new Set()};
     })().catch((e) => {
       SCHEMATIC_PLANS.delete(k);
       throw e;
@@ -573,13 +574,25 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
       }
     }
 
+    // Room in the inventory: first the container contents this trip does not need, then the rest. Shears
+    // count as a tool, so a plain deposit kept them: three bots each held 32 (one a slot) for chests they
+    // could not reach and had no slot left for blocks or dirt (sandbox 2026-10-13).
+    const FILLS = new Set(plan.targets.flatMap((t) => (t.items || []).map((it) => it.name)));
+    const freeSlots = () => 36 - bot.inventory.items().length - RESERVE_SLOTS;
+    async function makeRoom(keep = new Set()) {
+      const spare = new Set(bot.inventory.items().map((it) => it.name).filter((n) => FILLS.has(n) && !keep.has(n)));
+      for (const only of [...spare, null]) {
+        await deposit(r, job, chests[0], only).catch((e) => { guard(job); r.emit?.('info', `could not make room: ${e.message.slice(0, 80)}`); });
+      }
+      forgetChestHere(chests[0]);
+    }
+
     // Fill the inventory with what the next open cells take, from the material chests in order.
     async function restock(want) {
-      const used = bot.inventory.items().length;
-      let slots = 36 - used - RESERVE_SLOTS;
+      let slots = freeSlots();
       if (slots < 2 && chests.length) {
-        await deposit(r, job, chests[0]).catch((e) => { guard(job); r.emit?.('info', `could not make room: ${e.message.slice(0, 80)}`); });
-        slots = 36 - bot.inventory.items().length - RESERVE_SLOTS;
+        await makeRoom();
+        slots = freeSlots();
       }
       const need = new Map();
       let stacks = 0;
@@ -618,13 +631,19 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
       const partner = side && plan.byKey.get(keyOf(v(t).offset(...placing.DIRS[side])));
       if (partner && stateAt(partner.x, partner.y, partner.z)?.props?.type === t.props.type) add(partner.items);
       // Room first: 27 shears are 27 slots, and a bot full of build blocks carried 9 a trip.
-      const slots = [...want].reduce((sum, [item, n]) => sum + Math.ceil(Math.max(0, n - (count()[item] || 0)) / (bot.registry.itemsByName[item]?.stackSize || 64)), 0);
-      if (36 - bot.inventory.items().length - RESERVE_SLOTS < slots && chests.length) {
+      const stackOf = (item) => bot.registry.itemsByName[item]?.stackSize || 64;
+      const slots = [...want].reduce((sum, [item, n]) => sum + Math.ceil(Math.max(0, n - (count()[item] || 0)) / stackOf(item)), 0);
+      if (freeSlots() < slots && chests.length) {
         job.t.doing = `making room to fill ${t.name} at ${k}`;
-        await deposit(r, job, chests[0]).catch((e) => { guard(job); r.emit?.('info', `could not make room: ${e.message.slice(0, 80)}`); });
-        forgetChestHere(chests[0]);
+        await makeRoom(new Set(want.keys()));
       }
-      for (const [item, n] of want) await take(item, n, (left) => `taking ${left} ${item} to fill ${t.name} at ${k}`);
+      // Dirt first: the chest may stand high in the build, and without it the walk cannot climb there
+      // (six chests 11 up "No path" for every bot). Then the contents, as many as fit beside the reserve.
+      if ((count()[SCAFFOLD] || 0) < 16) await take(SCAFFOLD, 32, (left) => `taking ${left} ${SCAFFOLD} to climb to ${t.name} at ${k}`);
+      for (const [item, n] of want) {
+        const fits = Math.min(n, (count()[item] || 0) + Math.max(0, freeSlots()) * stackOf(item));
+        if (fits > 0) await take(item, fits, (left) => `taking ${left} ${item} to fill ${t.name} at ${k}`);
+      }
       const eye = bot.entity.position.offset(0, 1.62, 0);
       if (eye.distanceTo(v(t).offset(0.5, 0.5, 0.5)) > 4.5) await goNear(r, job, t.x, t.y, t.z, 4, {goal: new GoalBeside(t, 4), doing: `walking to fill ${t.name} at ${k}`});
       guard(job);
@@ -731,7 +750,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
           const h = stateAt(t.x, t.y, t.z);
           if (!h || !placing.matches(t, h)) continue;
           lids.add(`${t.x},${t.y + 1},${t.z}`);
-          if (!pending && !skip.has(keyOf(t))) pending = t;
+          if (!pending && !skip.has(keyOf(t)) && (!plan.later.has(keyOf(t)) || idle)) pending = t;
         }
         if (pending) {
           const fk = `fill:${keyOf(pending)}`; // one bot per chest (two would both put in what is missing); the hub's key format
@@ -744,7 +763,14 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
           } catch (e) {
             guard(job);
             if (!/^missing material|could not reach|did not open/.test(e.message)) throw e;
-            if (/could not reach/.test(e.message)) { noPath++; await unstick(); }
+            if (/could not reach/.test(e.message)) {
+              noPath++;
+              await unstick();
+              // Three times out of reach: left until the end, when the crew has nothing else to do.
+              const n = (tries.get(fk) || 0) + 1;
+              tries.set(fk, n);
+              if (n >= 3) plan.later.add(keyOf(pending));
+            }
             skip.set(keyOf(pending), Date.now() + 60000);
             r.emit?.('info', e.message.slice(0, 160));
           } finally {
@@ -854,8 +880,8 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
             } catch (e) {
               guard(job);
               skip.set(keyOf(t), Date.now() + 60000);
-              if (/^missing material/.test(e.message)) stalled(e.message);
-              else r.emit?.('info', e.message.slice(0, 160));
+              r.emit?.('info', e.message.slice(0, 160));
+              stalled(e.message); // a chest no bot reaches ends the job too, not only missing material
             }
             continue;
           }

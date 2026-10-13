@@ -2605,6 +2605,21 @@ require('./crafting');
     release();
     await assert.rejects(p, Cancelled);
     assert.strictEqual(placed, 0);
+    // Walled in by stone (a stair shaft): a niche beside the feet is dug and the table goes there.
+    const world = new Map();
+    const at = (p) => world.get(`${p.x},${p.y},${p.z}`) || (p.y === 64 && p.x === 0 && p.z === 0 ? 'air' : p.y === 65 && p.x === 0 && p.z === 0 ? 'air' : 'stone');
+    const walled = {
+      inventory: {items: () => [{name: 'crafting_table'}]},
+      entity: {position: new Vec3(0.5, 64, 0.5)},
+      blockAt: (p) => ({name: at(p), position: p, boundingBox: at(p) === 'stone' ? 'block' : 'empty'}),
+      equip: async () => {},
+      dig: async (b) => { world.set(`${b.position.x},${b.position.y},${b.position.z}`, 'air'); },
+      placeBlock: async (ground) => { world.set(`${ground.position.x},${ground.position.y + 1},${ground.position.z}`, 'crafting_table'); },
+    };
+    const table = await placeNear(walled, 'crafting_table');
+    assert.deepStrictEqual([table.position.x, table.position.y, table.position.z], [1, 64, 0]);
+    walled.blockAt = (p) => ({name: 'oak_planks', position: p, boundingBox: 'block'}); // placed walls are not dug
+    await assert.rejects(placeNear(walled, 'crafting_table'), /no free spot/);
   }
   { // excavate's walking may dig natural ground only: placed walls stay, also for the ascent (Codex R3-1)
     const {safeMovements, guardDigs, BotRunner, NATURAL} = require('./bots');

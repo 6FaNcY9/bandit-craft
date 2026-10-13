@@ -1791,7 +1791,7 @@ const build = buildJob.makeBuild({goNear, guard, sleep, goals, digAt, withdraw: 
 const SCHEMATIC_DIR = require('node:path').join(process.env.STATE_DIR || '.', 'schematics');
 const schematic = buildJob.makeSchematic({goNear, guard, sleep, goals, digAt, natural: NATURAL,
   dir: SCHEMATIC_DIR,
-  deposit: (r, job, c) => JOBS.deposit(r, child(job, {type: 'deposit', args: {x: c.x, y: c.y, z: c.z}}))});
+  deposit: (r, job, c, only) => JOBS.deposit(r, child(job, {type: 'deposit', args: {x: c.x, y: c.y, z: c.z, ...(only ? {only} : {})}}))});
 
 // Material production for a schematic build (production.js): one short chain at a time (gather, smelt,
 // craft, each into the store), until the store and the build's chests hold what the build still needs.

@@ -70,5 +70,12 @@ every 5 minutes.
   trips (27 shears are 27 slots).
 - Traps: a bot standing on a comparator gets no path (it takes the block out); a walled-in bot may dig
   through plain build blocks; a refused activation used to end the whole process (fixed in guardDigs).
+- Full inventories: shears do not stack and count as a tool, so the crew's "make room" deposit kept them;
+  three bots each carried 32 for six chests 11 blocks up that they could not reach, had no slot for blocks
+  or dirt, and the build stood still at 1098/1770. Making room now stows container contents the trip does
+  not need; a fill trip takes dirt first (to climb) and only what fits beside the reserve; a chest out of
+  reach three times waits until the end.
+- A bot back up its own stair shaft beside the project chest found no free spot for a crafting table: it
+  now digs a niche in natural rock beside its feet.
 - Night: a creeper killed a bot, it lost its inventory and respawned 3200 blocks away. On the main server
   the crew needs a bed next to the site and light, and the material lost on death has to be gathered again.
