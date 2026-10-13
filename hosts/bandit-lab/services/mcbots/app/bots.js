@@ -1725,7 +1725,6 @@ const buildContext = (r) => {
 const build = buildJob.makeBuild({goNear, guard, sleep, goals, digAt, withdraw: buildWithdraw, runJob: buildRunJob, gatherContext: buildContext});
 const schematic = buildJob.makeSchematic({goNear, guard, sleep, goals, digAt, natural: NATURAL,
   dir: require('node:path').join(process.env.STATE_DIR || '.', 'schematics'),
-  withdraw: (r, job, item, count, c) => JOBS.withdraw(r, child(job, {type: 'withdraw', args: {item, count, x: c.x, y: c.y, z: c.z}})),
   deposit: (r, job, c) => JOBS.deposit(r, child(job, {type: 'deposit', args: {x: c.x, y: c.y, z: c.z}}))});
 
 const {grave} = gravesJob.makeGraves({goNear, guard, sleep, deposit: (r, job) => JOBS.deposit(r, child(job, {type: 'deposit', args: r.supplyChest}))});

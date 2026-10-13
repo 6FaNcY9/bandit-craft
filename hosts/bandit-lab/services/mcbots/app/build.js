@@ -343,9 +343,13 @@ const RESERVE_SLOTS = 4; // inventory slots a restock leaves free (drops, a tool
 const SCAFFOLD = 'dirt';
 const SCAFFOLD_MAX = 32; // the highest pillar the build puts up (the sorter needs 14 for a hopper at its edge)
 const BELOW = {against: [0, -1, 0], face: [0, 1, 0], cursor: null, look: null};
+// Blocks that pop off when the block they stand on or hang from goes: never propped by a temporary block
+// in a schematic cell (taking it out would drop them; a comparator stood on dirt in an observer's cell).
+const ATTACHED = /(^|_)(redstone_wire|repeater|comparator|rail|torch|button|lever|carpet|pressure_plate|door|ladder|lantern|bed)$/;
 
-// One parse per file and placement, shared by the bots of this process.
+// One parse per file and placement, shared by the bots of this process; so is what they saw in the chests.
 const SCHEMATIC_PLANS = new Map();
+const CHEST_STOCK = new Map(); // "dim:x,y,z" -> {items: Map(name -> count), t}
 function schematicPlan(dir, {file, origin, rotation = 0, mirror = 'none'}) {
   const k = JSON.stringify([file, origin, rotation, mirror]);
   if (!SCHEMATIC_PLANS.has(k)) {
@@ -356,7 +360,8 @@ function schematicPlan(dir, {file, origin, rotation = 0, mirror = 'none'}) {
       const lo = {x: Infinity, y: Infinity, z: Infinity}, hi = {x: -Infinity, y: -Infinity, z: -Infinity};
       for (const c of cells) for (const ax of ['x', 'y', 'z']) { lo[ax] = Math.min(lo[ax], c[ax]); hi[ax] = Math.max(hi[ax], c[ax]); }
       const targets = order.map((t) => ({...t, p: placing.placement(t.name, t.props), late: deferred.has(keyOf(t))}));
-      return {targets, byKey: new Map(targets.map((t) => [keyOf(t), t])), cells: new Set(cells.map(keyOf)), unsupported, lo, hi};
+      // leave: cells to clear that failed three times, for the whole crew until the end
+      return {targets, byKey: new Map(targets.map((t) => [keyOf(t), t])), cells: new Set(cells.map(keyOf)), unsupported, lo, hi, leave: new Set()};
     })().catch((e) => {
       SCHEMATIC_PLANS.delete(k);
       throw e;
@@ -385,7 +390,7 @@ async function clickFace(bot, t, w, sleep) {
   }
 }
 
-function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, natural, dir, waitMs = 5 * WAIT_MS}) {
+function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, dir, waitMs = 5 * WAIT_MS}) {
   // Near enough to click the cell, never standing in it or under it.
   class GoalBeside extends goals.GoalNear {
     constructor(t, range) {
@@ -428,6 +433,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
     const pillars = recordOf(dim, {blocks: ['scaffold', ...plan.targets.map(keyOf)]}); // cells holding a support pillar
     const tempFor = new Map(); // a support in a cell of the schematic (a hopper loop) -> the cell that needed it
     let allPlaced = false; // last loop found every cell placed: the pillars come out
+    let idle = false; // last loop found nothing to place: the cells left to clear are tried again
     const total = plan.targets.length;
     let lastProgress = Date.now(), lastDone = -1, first = true, final = false;
     const stalled = (what) => {
@@ -439,27 +445,56 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
       return have;
     };
 
-    // Take up to n of an item from the material chests in order, skipping chests found without it (a crew
-    // restocks there, so that memory is dropped every 5 minutes).
-    const noneIn = new Set();
-    let noneSince = Date.now();
+    // Take up to n of an item from the material chests. Every chest opened is read whole, so the bot goes
+    // to chests known to hold the item first, then to ones not seen for 10 minutes (a crew restocks), and
+    // never to one seen without it (three bots walked all 57 filler chests for one item, sandbox 2026-10-13).
+    const stock = CHEST_STOCK;
+    const ckOf = (c) => `${dim}:${c.x},${c.y},${c.z}`;
+    const note = (c, win) => {
+      const items = new Map();
+      for (const it of win.containerItems()) items.set(it.name, (items.get(it.name) || 0) + it.count);
+      stock.set(ckOf(c), {items, t: Date.now()});
+    };
+    const holds = (c, item) => {
+      const s = stock.get(ckOf(c));
+      return !s || Date.now() - s.t > 600000 ? 0.5 : (s.items.get(item) || 0) > 0 ? 1 : 0;
+    };
     async function take(item, n, doing) {
-      if (Date.now() - noneSince > 300000) { noneIn.clear(); noneSince = Date.now(); }
-      for (const c of chests) {
-        const left = n - (count()[item] || 0);
-        if (left <= 0) return;
-        const ck = `${c.x},${c.y},${c.z}|${item}`;
-        if (noneIn.has(ck)) continue;
-        job.t.doing = doing(left);
+      for (const c of chests.filter((c) => holds(c, item) > 0).sort((a, b) => holds(b, item) - holds(a, item))) {
+        if (n - (count()[item] || 0) <= 0) return;
+        job.t.doing = doing(n - (count()[item] || 0));
+        const block = bot.blockAt(new Vec3(c.x, c.y, c.z));
+        if (!block) continue;
+        if (!/chest|barrel/.test(block.name)) throw new Error(`no chest at ${c.x} ${c.y} ${c.z} (found ${block.name})`);
         try {
-          await withdraw(r, job, item, left, c);
+          if (bot.entity.position.offset(0, 1.62, 0).distanceTo(new Vec3(c.x + 0.5, c.y + 0.5, c.z + 0.5)) > 4.5) {
+            await goNear(r, job, c.x, c.y, c.z, 3, {doing: `walking to the material chest at ${c.x} ${c.y} ${c.z} for ${item}`});
+          }
         } catch (e) {
           guard(job);
           // A chest the bot finds no way to (high up in the build) is tried again later, from elsewhere.
           if (/could not reach/.test(e.message)) { r.emit?.('info', `${e.message.slice(0, 100)}: building on with what it has`); return; }
-          if (!/^no .+ in the chest/.test(e.message)) throw e;
+          throw e;
         }
-        if (n - (count()[item] || 0) > 0) noneIn.add(ck);
+        guard(job);
+        const win = await bot.openContainer(block);
+        try {
+          note(c, win);
+          for (const it of win.containerItems().filter((i) => i.name === item)) {
+            guard(job);
+            const k = Math.min(n - (count()[item] || 0), it.count);
+            if (k <= 0) break;
+            try {
+              await win.withdraw(it.type, it.metadata, k);
+            } catch (e) {
+              if (/full/i.test(e.message)) break; // the inventory is full: build with what it has
+              throw e;
+            }
+          }
+          note(c, win);
+        } finally {
+          win.close();
+        }
       }
     }
 
@@ -476,8 +511,10 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
       for (const t of plan.targets) {
         const h = stateAt(t.x, t.y, t.z);
         if (!h || placing.matches(t, h) || (lacking.get(t.p.item) || 0) > Date.now()) continue;
-        const was = need.get(t.p.item) || 0, n = was + (t.p.again ? 2 : 1);
         const stack = bot.registry.itemsByName[t.p.item]?.stackSize || 64;
+        // At most two stacks of a kind: a crew shares the chests (one bot took 268 of 334 chests, the
+        // others then walked all 57 filler chests for one).
+        const was = need.get(t.p.item) || 0, n = Math.min(was + (t.p.again ? 2 : 1), 2 * stack);
         const more = Math.ceil(n / stack) - Math.ceil(was / stack);
         if (stacks + more > slots) break;
         stacks += more;
@@ -555,7 +592,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
               // Next to the site and under it only the build's own supports come out, at the end.
               if ((!inSite({x, z}) || y < lo.y) && !(allPlaced && pillars.has(k))) continue;
               const h = stateAt(x, y, z);
-              if (!h || free(h.name) || skip.has(k)) continue;
+              if (!h || free(h.name) || skip.has(k) || (plan.leave.has(k) && !allPlaced && !idle)) continue;
               const t = plan.byKey.get(k);
               if (t ? h.name === t.name : plan.cells.has(k)) continue; // the right block (its state is the build's job), a piston head
               // A pillar stays until all is placed; a support in a cell of the schematic only until the cell that
@@ -577,7 +614,8 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
           if (r.world && !(await r.world.claim(r.name, k))) { skip.set(clear.k, now + 5000); continue; }
           try {
             job.t.doing = `clearing ${clear.name} at ${clear.x} ${clear.y} ${clear.z} from the build site`;
-            if (await digAt(r, job, v(clear), (n) => n === clear.name, {pickup: false})) { placed.delete(clear.k); pillars.delete(clear.k); tempFor.delete(clear.k); lastProgress = Date.now(); }
+            // A support taken out of a schematic cell may drop what it held: those drops are picked up.
+            if (await digAt(r, job, v(clear), (n) => n === clear.name, {pickup: plan.byKey.has(clear.k)})) { placed.delete(clear.k); pillars.delete(clear.k); tempFor.delete(clear.k); lastProgress = Date.now(); }
             else skip.set(clear.k, Date.now() + 30000);
           } catch (e) {
             guard(job);
@@ -585,7 +623,8 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
             // Three failed tries: left until the end (walled in by the build, it searched for minutes).
             const n = (tries.get(clear.k) || 0) + 1;
             tries.set(clear.k, n);
-            skip.set(clear.k, Date.now() + (n >= 3 && !allPlaced ? 3600000 : 30000));
+            skip.set(clear.k, Date.now() + 30000);
+            if (n >= 3) plan.leave.add(clear.k);
             stalled(`could not clear ${clear.name} at ${clear.x} ${clear.y} ${clear.z}: ${e.message.slice(0, 80)}`);
           } finally {
             r.world?.release(r.name, k);
@@ -596,6 +635,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
         // chest. The deferred ones (power, observers, pistons) wait while an earlier cell is merely held.
         let open = 0, held = 0, next = null, above = null, late = null, repair = null, nextScore = Infinity;
         const me2 = bot.entity.position;
+        const carried = count();
         const waiting = new Set();
         // Layer by layer: only the lowest open layer and the two above it, with supports for them before
         // anything higher, so the crew grows up with the build (it built a dropper tower to y 17 first and
@@ -622,8 +662,9 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
           if (t.late && held) continue; // power last: not while an ordinary cell is only held by another bot
           if ((lacking.get(t.p.item) || 0) > Date.now()) { waiting.add(t.p.item); continue; }
           const w = t.p.ways.find((w) => solid(stateAt(t.x + w.against[0], t.y + w.against[1], t.z + w.against[2])?.name));
-          // The lowest layer first, in it the cell nearest to this bot (less walking, and a crew spreads out).
-          const score = t.y * 1e5 + (t.x - me2.x) ** 2 + (t.y - me2.y) ** 2 + (t.z - me2.z) ** 2;
+          // The lowest layer first, in it a cell whose block the bot carries, the nearest (less walking and
+          // fetching, and a crew spreads out).
+          const score = t.y * 1e5 + (carried[t.p.item] ? 0 : 5e4) + (t.x - me2.x) ** 2 + (t.y - me2.y) ** 2 + (t.z - me2.z) ** 2;
           if (w && t.late) late ??= {t, w};
           else if (w && band(t) && score < nextScore) { next = {t, w}; nextScore = score; }
           else if (w && !band(t)) above ??= {t, w};
@@ -655,10 +696,20 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
             const h = stateAt(t.x, t.y, t.z);
             if (!h || placing.matches(t, h, {final}) || !free(h.name)) continue;
             for (const w of t.p.ways) {
-              const sup = supportAt(t.x + w.against[0], t.y + w.against[1], t.z + w.against[2]);
+              const c = {x: t.x + w.against[0], y: t.y + w.against[1], z: t.z + w.against[2]};
+              // The block to click is a deferred cell (an observer under a comparator): place it now instead.
+              const ct = plan.byKey.get(keyOf(c));
+              if (ct?.late && !skip.has(keyOf(c)) && free(stateAt(c.x, c.y, c.z)?.name ?? 'stone')) {
+                const cw = ct.p.ways.find((u) => solid(stateAt(c.x + u.against[0], c.y + u.against[1], c.z + u.against[2])?.name));
+                if (cw && (!best || best.height > 0)) best = {real: {t: ct, w: cw}, height: 0};
+                continue;
+              }
+              if (ct && ATTACHED.test(t.name)) continue;
+              const sup = supportAt(c.x, c.y, c.z);
               if (sup && !skip.has(`${sup.x},${sup.y},${sup.z}`) && (!best || sup.height < best.height)) best = {...sup, for: k};
             }
           }
+          if (best?.real) return best.real;
           return best && {t: {x: best.x, y: best.y, z: best.z, name: SCAFFOLD, props: {}, p: {item: SCAFFOLD, check: [], ways: [best.w]}, pillar: true, for: best.for}, w: best.w};
         };
         next ??= pillarFor(false) || above || pillarFor(false, false) || late || pillarFor(true, false);
@@ -667,6 +718,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
           if (!count()[SCAFFOLD]) { waiting.add(SCAFFOLD); next = null; }
         }
         allPlaced = !open;
+        idle = !next && !repair;
         if (total - open !== lastDone) { lastDone = total - open; lastProgress = Date.now(); } // the crew's progress counts, not just this bot's
         job.t.total = total;
         job.t.done = total - open;
