@@ -27,6 +27,7 @@ const layout = require('./storage-layout');
 const planConfig = require('./plan-config');
 const gearJob = require('./gear');
 const sealJob = require('./seal');
+const owner = require('./owner');
 
 const NAME_RE = /^bot[0-9]{1,2}$/; // BotGate's pattern (Velocity plugin)
 const LOGIN_GAP_MS = 4500; // Velocity rate-limits logins
@@ -231,7 +232,7 @@ const place = (r, c) => (r.supplyChest && r.supplyChest.x === c.x && r.supplyChe
 const jobLabel = (j) => `${j.type} ${Object.values(j.args).map((v) => (Array.isArray(v) ? `${v.length} blocks` : v && typeof v === 'object' ? `at ${at(v)}` : v)).join(' ')}`;
 
 class BotRunner {
-  constructor(name, {host, port, log, world, protectedAreas = [], supplyChest = null, loginSeed = null, hostLabel = '', onEvent = null}) {
+  constructor(name, {host, port, log, world, protectedAreas = [], supplyChest = null, loginSeed = null, hostLabel = '', onEvent = null, ownerUuids = [], demoLog = null}) {
     this.name = name;
     this.onEvent = onEvent; // (bot, kind, text) -> dashboard event log
     this.dead = false;
@@ -259,6 +260,13 @@ class BotRunner {
     this.timer = null;
     this.stopped = false; // process shutdown
     this.jobSeq = 0;
+    this.ownerUuids = ownerUuids;
+    this.demoLog = demoLog;
+    this.orders = new Map();
+    this.strangerOrders = 0;
+    this.rolesFile = process.env.STATE_DIR ? require('node:path').join(process.env.STATE_DIR, 'roles.json') : null;
+    this.role = owner.loadRole(this.rolesFile, name);
+    this.say = owner.makeSayer((text) => { if (this.online) this.bot?.whisper(this.answerTo, text); });
   }
 
   // lastError lives in the trace so the debug panel knows when it happened.
@@ -274,10 +282,61 @@ class BotRunner {
     this.schedule(0);
   }
 
-  emit(kind, text) {
+  emit(kind, text, jobId) {
+    const id = this.orders.get(jobId);
+    if (id && ['done', 'fail', 'stop'].includes(kind)) {
+      this.orders.delete(jobId);
+      try { this.demoLog?.outcome(id, {done: 'finished', fail: 'failed', stop: 'stopped'}[kind], text); }
+      catch (e) { this.log(this.name, `demonstration: ${e.message}`); }
+    }
     try {
-      this.onEvent?.(this.name, kind, text);
+      this.onEvent?.(this.name, kind, text, jobId);
     } catch {}
+  }
+
+  bindOwner(bot) {
+    if (!this.ownerUuids.length) return;
+    bot.on('message', (msg, position, sender, verified) => {
+      if (bot !== this.bot) return;
+      const whisper = msg.translate === 'commands.message.display.incoming';
+      if (!whisper && msg.translate !== 'chat.type.text') return;
+      const text = msg.with?.[1]?.toString();
+      if (text === undefined) return;
+      const order = owner.parseOrder(text, this.name, {whisper});
+      if (!order) return;
+      if (!owner.isOwnerMessage({sender, position, verified}, this.ownerUuids)) { this.strangerOrders++; return; }
+      const player = Object.values(bot.players || {}).find((p) => owner.isOwnerMessage({sender: p.uuid, position: 'chat'}, [sender]));
+      const name = player?.username;
+      if (!name || !/^\w{1,16}$/.test(name)) return;
+      this.answerTo = name;
+      let id, jobId;
+      try {
+        const command = owner.translate(order.words, {owner: name, ownerPos: player.entity?.position || null});
+        id = this.demoLog?.add({bot: this.name, via: whisper ? 'whisper' : 'chat', text, command, state: this.snapshot()});
+        if (command.unknown) { this.say(owner.HELP); this.demoLog?.outcome(id, 'unknown', owner.HELP); return; }
+        if (command.type) {
+          if (!this.online || this.dead) throw new Error(this.dead ? 'bot is dead' : 'bot is offline');
+          VALIDATE[command.type](command.args); // refuse before replacing the active job
+          jobId = this.jobSeq + 1;
+          if (id) this.orders.set(jobId, id);
+          this.enqueue(command.type, command.args, {replace: true});
+        } else if (command.stop) this.enqueue('stop');
+        else if (command.role) { owner.saveRole(this.rolesFile, this.name, command.role); this.role = command.role; }
+        const s = command.status && this.snapshot();
+        const receipt = s ? `Leben ${s.health}, Essen ${s.food}, ${s.job?.label || 'frei'}, Rolle ${s.role}` : command.role ? `Rolle ${command.role}` : command.stop ? 'bleibe stehen' : {come: 'komme', follow: 'folge dir', guard: 'halte Wache', mine: 'sammle', chop: 'hole Holz'}[command.type];
+        this.say(`ok: ${receipt}`);
+        if (!command.type) this.demoLog?.outcome(id, 'finished', receipt);
+      } catch (e) {
+        this.orders.delete(jobId);
+        this.say(`geht nicht: ${e.message}`);
+        try { if (id) this.demoLog?.outcome(id, 'refused', e.message); } catch (err) { this.log(this.name, `demonstration: ${err.message}`); }
+      }
+    });
+  }
+
+  dropQueue() {
+    for (const j of this.queue) if (this.orders.has(j.id)) this.emit('stop', `stopped: ${jobLabel(j)}`, j.id);
+    this.queue = [];
   }
 
   // Several bots digging one area refuse each other's blocks all the time;
@@ -302,6 +361,7 @@ class BotRunner {
     this.log(this.name, `connecting to ${this.host}:${this.port}`);
     const bot = mineflayer.createBot({host: this.host, port: this.port, username: this.name, auth: 'offline', version: '26.1', hideErrors: true, fakeHost: process.env.MC_VHOST || undefined}); // MC_VHOST: Velocity forced host (the sandbox)
     this.bot = bot;
+    this.bindOwner(bot);
     require('./blocklog').watchBlocks(bot, this.name, (c) => this.world.noteChange?.(c));
     bot.once('spawn', () => guardDigs(this, bot)); // bot.dig exists only once the plugins loaded
     bot.loadPlugin(pathfinder);
@@ -420,7 +480,7 @@ class BotRunner {
   shutdown() {
     this.stopped = true;
     clearTimeout(this.timer);
-    this.queue = [];
+    this.dropQueue();
     this.cancel();
     this.bot?.quit();
   }
@@ -430,12 +490,12 @@ class BotRunner {
   // this now" instead of waiting behind earlier clicks.
   enqueue(type, args = {}, {replace = false} = {}) {
     if (replace && type !== 'stop' && type !== 'remove') {
-      this.queue = [];
+      this.dropQueue();
       this.stoppedAt = Date.now();
       this.cancel();
     }
     if (type === 'stop') {
-      this.queue = [];
+      this.dropQueue();
       this.stoppedAt = Date.now(); // the plan must not count a stopped chain as finished (Codex R6-6)
       this.cancel();
       return;
@@ -470,7 +530,7 @@ class BotRunner {
     j.interrupted = true;
     const n = (j.interruptions || 0) + 1;
     if (n > MAX_INTERRUPTIONS) {
-      this.emit('fail', `gave up: ${jobLabel(j)} (${why} ${n} times)`);
+      this.emit('fail', `gave up: ${jobLabel(j)} (${why} ${n} times)`, j.id);
       return;
     }
     const area = j.t?.area || j.startPos;
@@ -539,9 +599,9 @@ class BotRunner {
     }
     const took = Math.round((Date.now() - job.startedAt) / 1000);
     if (job.interrupted) this.emit('info', `interrupted: ${jobLabel(job)} (it continues after the respawn/reconnect)`);
-    else if (job.status === 'done') this.emit('done', `finished: ${jobLabel(job)}${job.noop ? ' - already complete' : ''} (${took} s)`);
-    else if (job.status === 'stopped') this.emit('stop', `stopped: ${jobLabel(job)}`);
-    else this.emit('fail', `failed: ${jobLabel(job)} - ${this.lastError.replace(/^\w+: /, '')}`);
+    else if (job.status === 'done') this.emit('done', `finished: ${jobLabel(job)}${job.noop ? ' - already complete' : ''} (${took} s)`, job.id);
+    else if (job.status === 'stopped') this.emit('stop', `stopped: ${jobLabel(job)}`, job.id);
+    else this.emit('fail', `failed: ${jobLabel(job)} - ${this.lastError.replace(/^\w+: /, '')}`, job.id);
     this.current = null;
     this.digOnly = null;
     this.digBox = null;
@@ -556,6 +616,8 @@ class BotRunner {
     const label = jobLabel;
     return {
       name: this.name,
+      role: this.role,
+      strangerOrders: this.strangerOrders,
       host: this.hostLabel,
       lastSeen: this.online ? Date.now() : this.lastSeen,
       online: this.online,
