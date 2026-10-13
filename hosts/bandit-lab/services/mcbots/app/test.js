@@ -5060,17 +5060,46 @@ require('./crafting');
     }
   }
   for (const [name, props] of [
-    ['oak_sign', {rotation: '0'}], ['stone_button', {face: 'wall', facing: 'north'}],
-    ['repeater', {facing: 'north'}], ['rail', {shape: 'north_south'}], ['hopper', {facing: 'down'}],
-    ['white_shulker_box', {}], ['candle', {}], ['sea_pickle', {}], ['stone', {candles: '2'}],
+    ['oak_sign', {rotation: '0'}], ['stone_button', {face: 'wall', facing: 'up'}],
+    ['repeater', {facing: 'north', delay: '5'}], ['rail', {}], ['hopper', {facing: 'up'}],
+    ['white_shulker_box', {}], ['note_block', {note: '25'}], ['candle', {}], ['sea_pickle', {}], ['stone', {candles: '2'}],
     ['stone', {pickles: '2'}], ['stone', {rotation: '0'}], ['bell', {attachment: 'floor'}],
-    ['redstone_wire', {}], ['comparator', {}], ['piston', {}], ['sticky_piston', {}], ['observer', {}],
+    ['comparator', {}], ['piston', {}], ['sticky_piston', {}], ['observer', {}],
     ['dispenser', {}], ['dropper', {}], ['crafter', {}], ['powered_rail', {}], ['oak_wall_sign', {}],
     ['white_banner', {}], ['vine', {}], ['scaffolding', {}], ['anvil', {}], ['chipped_anvil', {}],
     ['damaged_anvil', {}], ['stone', {facing: 'north'}], ['stone', {half: 'bottom'}],
     ['stone', {type: 'left'}], ['stone', {hinge: 'left'}], ['stone', {part: 'foot'}],
     ['oak_log', {axis: 'bad'}], ['oak_stairs', {facing: 'up', half: 'bottom'}],
   ]) assert.strictEqual(placement(name, props), null, name);
+  // Redstone parts, rails, buttons, shulker boxes, double chests (vanilla rules; tools/mcbots-placetest checks them live).
+  const w = (against, look = null, cursor = null) => ({against, face: against.map((v) => v ? -v : 0), cursor, look});
+  const six = (look) => [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]].map((a) => w(a, look));
+  const cyc = (prop, values) => ({cycle: {prop, values}});
+  assert.deepStrictEqual(placement('hopper', {facing: 'east', enabled: 'true'}), {item: 'hopper', check: ['facing'], ways: [w([1, 0, 0])]});
+  assert.deepStrictEqual(placement('hopper', {facing: 'down'}).ways, [w([0, -1, 0]), w([0, 1, 0])]);
+  assert.deepStrictEqual(placement('repeater', {facing: 'north', delay: '3'}), {item: 'repeater', check: ['facing', 'delay'], ways: [w([0, -1, 0], 'south')], ...cyc('delay', ['1', '2', '3', '4'])});
+  assert.deepStrictEqual(placement('comparator', {facing: 'west', mode: 'subtract'}).ways, [w([0, -1, 0], 'east')]);
+  assert.deepStrictEqual(placement('dropper', {facing: 'up'}).ways, six('down'));
+  assert.deepStrictEqual(placement('sticky_piston', {facing: 'north', extended: 'true'}).ways, six('south'));
+  assert.deepStrictEqual(placement('observer', {facing: 'down'}).ways, six('down'));
+  assert.deepStrictEqual(placement('note_block', {note: '7', instrument: 'harp'}).cycle.values.length, 25);
+  assert.deepStrictEqual(placement('white_shulker_box', {facing: 'west'}).ways, [w([1, 0, 0])]);
+  assert.deepStrictEqual(placement('powered_rail', {shape: 'ascending_south', powered: 'false'}), {item: 'powered_rail', check: [], ways: [w([0, -1, 0], 'north')], final: ['shape']});
+  assert.strictEqual(placement('rail', {shape: 'north_east'}).ways[0].look, null);
+  assert.deepStrictEqual(placement('redstone_wire', {north: 'side', power: '0'}).ways, [w([0, -1, 0])]);
+  assert.deepStrictEqual(placement('stone_button', {face: 'wall', facing: 'north'}).ways, [w([0, 0, 1])]);
+  assert.deepStrictEqual(placement('lever', {face: 'ceiling', facing: 'east'}).ways, [w([0, 1, 0], 'east')]);
+  const chest = placement('chest', {facing: 'north', type: 'left'});
+  assert.deepStrictEqual([chest.check, chest.final, chest.ways[0]], [['facing'], ['type'], w([1, 0, 0], 'south')]); // partner east of a north chest
+  assert.deepStrictEqual(placement('chest', {facing: 'south', type: 'right'}).ways[0], w([1, 0, 0], 'north'));
+  assert.deepStrictEqual(placement('chest', {facing: 'east', type: 'single'}).ways, six('west'));
+  assert.ok(matches({name: 'repeater', props: {facing: 'north', delay: '1'}}, {name: 'repeater', props: {facing: 'north', delay: 1, powered: true}}));
+  assert.ok(!matches({name: 'repeater', props: {facing: 'north', delay: '2'}}, {name: 'repeater', props: {facing: 'north', delay: 1}}));
+  assert.ok(matches({name: 'repeater', props: {facing: 'north'}}, {name: 'repeater', props: {facing: 'north', delay: 1}}));
+  assert.ok(matches({name: 'rail', props: {shape: 'north_east'}}, {name: 'rail', props: {shape: 'east_west'}}));
+  assert.ok(!matches({name: 'rail', props: {shape: 'north_east'}}, {name: 'rail', props: {shape: 'east_west'}}, {final: true}));
+  assert.ok(matches({name: 'chest', props: {facing: 'north', type: 'left'}}, {name: 'chest', props: {facing: 'north', type: 'left'}}, {final: true}));
+  for (const name of ['piston_head', 'moving_piston']) assert.ok(skip(name, {}));
   for (const [name, props] of [['oak_door', {half: 'upper'}], ['red_bed', {part: 'head'}], ['tall_grass', {half: 'upper'}]]) {
     assert.strictEqual(skip(name, props), true);
     assert.strictEqual(skip(`minecraft:${name}`, props), true);

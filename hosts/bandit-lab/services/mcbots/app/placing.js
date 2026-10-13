@@ -3,12 +3,18 @@
 const YAW = {north: 0, west: Math.PI / 2, south: Math.PI, east: 3 * Math.PI / 2};
 const DIRS = {north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0], up: [0, 1, 0], down: [0, -1, 0]};
 const OPP = {north: 'south', south: 'north', west: 'east', east: 'west', up: 'down', down: 'up'};
+const CW = {north: 'east', east: 'south', south: 'west', west: 'north'};
+const CCW = {north: 'west', west: 'south', south: 'east', east: 'north'};
 const FACES = [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]];
 const PLAYER = new Set(['furnace', 'smoker', 'blast_furnace', 'chest', 'trapped_chest', 'ender_chest',
   'carved_pumpkin', 'jack_o_lantern', 'loom', 'stonecutter', 'lectern', 'beehive', 'bee_nest',
   'chiseled_bookshelf', 'end_portal_frame']);
-const UNSUPPORTED = new Set(['redstone_wire', 'repeater', 'comparator', 'piston', 'sticky_piston',
-  'observer', 'dispenser', 'dropper', 'hopper', 'crafter', 'sea_pickle', 'vine', 'scaffolding']);
+const UNSUPPORTED = new Set(['crafter', 'sea_pickle', 'vine', 'scaffolding']);
+// Six-way blocks: facing = opposite of where the player looks (pistons, droppers) or the look itself (observer).
+const SIX = {piston: 'opp', sticky_piston: 'opp', dropper: 'opp', dispenser: 'opp', observer: 'same'};
+// States set by right-clicks after placing: each click steps to the next value.
+const CYCLE = {repeater: ['delay', ['1', '2', '3', '4']], comparator: ['mode', ['compare', 'subtract']],
+  note_block: ['note', Array.from({length: 25}, (_, i) => String(i))]};
 const strip = (name) => name.replace(/^minecraft:/, '');
 const neg = (v) => v.map((n) => n ? -n : 0);
 
@@ -18,7 +24,7 @@ function itemOf(name) {
 }
 
 function skip(name, props = {}) {
-  return props.half === 'upper' || /_bed$/.test(strip(name)) && props.part === 'head';
+  return props.half === 'upper' || /_bed$/.test(strip(name)) && props.part === 'head' || /^(piston_head|moving_piston)$/.test(strip(name));
 }
 
 function way(against, look = null, height = null) {
@@ -38,10 +44,38 @@ function halfWays(half, look = null) {
 
 function placement(name, props = {}) {
   name = strip(name);
-  if (skip(name, props) || ['rotation', 'face', 'attachment', 'candles', 'pickles'].some((p) => Object.hasOwn(props, p)) ||
-    UNSUPPORTED.has(name) || /rail|sign|banner|shulker_box|candle|(?:^|_)anvil$/.test(name)) return null;
-  const result = (check, ways) => ({item: itemOf(name), check, ways});
-  const f = props.facing, horizontal = Object.hasOwn(YAW, f);
+  if (skip(name, props) || ['rotation', 'attachment', 'candles', 'pickles'].some((p) => Object.hasOwn(props, p)) ||
+    UNSUPPORTED.has(name) || /sign|banner|candle|(?:^|_)anvil$/.test(name)) return null;
+  // final: props that settle only once the neighbours stand (rail shapes, double chests), checked after the build.
+  const result = (check, ways, final) => ({item: itemOf(name), check, ways, ...(final ? {final} : {}),
+    ...(CYCLE[name] ? {cycle: {prop: CYCLE[name][0], values: CYCLE[name][1]}} : {})});
+  const f = props.facing, horizontal = Object.hasOwn(YAW, f), six = Object.hasOwn(DIRS, f);
+  if (CYCLE[name] && !CYCLE[name][1].includes(props[CYCLE[name][0]] ?? CYCLE[name][1][0])) return null;
+  if (name === 'repeater' || name === 'comparator') return horizontal ? result(['facing', CYCLE[name][0]], [way(FACES[0], OPP[f])]) : null;
+  if (name === 'note_block') return result(['note'], FACES.map((v) => way(v)));
+  if (SIX[name]) return six ? result(['facing'], FACES.map((v) => way(v, SIX[name] === 'opp' ? OPP[f] : f))) : null;
+  // A hopper points away from the face clicked: into the block it feeds, or down when clicked from above or below.
+  if (name === 'hopper') return f === 'down' ? result(['facing'], [way(FACES[0]), way(FACES[5])]) :
+    horizontal ? result(['facing'], [way(DIRS[f])]) : null;
+  if (/_shulker_box$|^shulker_box$/.test(name)) return six ? result(['facing'], [way(neg(DIRS[f]))]) : null;
+  if (/rail$/.test(name)) {
+    const sh = String(props.shape || '');
+    const look = /north|south/.test(sh) && !/east|west/.test(sh) ? 'north' : /east|west/.test(sh) && !/north|south/.test(sh) ? 'east' : null;
+    return sh ? result([], [way(FACES[0], look)], ['shape']) : null;
+  }
+  if (Object.hasOwn(props, 'face')) { // buttons, levers, grindstone
+    if (!horizontal) return null;
+    if (props.face === 'wall') return result(['face', 'facing'], [way(neg(DIRS[f]))]);
+    return ['floor', 'ceiling'].includes(props.face) ? result(['face', 'facing'], [way(FACES[props.face === 'floor' ? 0 : 5], f)]) : null;
+  }
+  if (name === 'chest' || name === 'trapped_chest') { // the second half of a double chest is clicked onto the first
+    if (!horizontal) return null;
+    const partner = {left: CW[f], right: CCW[f]}[props.type];
+    const ways = FACES.map((v) => way(v, OPP[f]));
+    if (partner) ways.sort((a, b) => (String(b.against) === String(DIRS[partner])) - (String(a.against) === String(DIRS[partner])));
+    return result(['facing'], ways, props.type ? ['type'] : undefined);
+  }
+  if (name === 'redstone_wire') return result([], [way(FACES[0])]);
   if (Object.hasOwn(props, 'axis')) {
     const i = {x: 0, y: 1, z: 2}[props.axis];
     return i == null ? null : result(['axis'], FACES.filter((v) => v[i]).map((v) => way(v)));
@@ -81,10 +115,11 @@ function placement(name, props = {}) {
   return result([], FACES.map((v) => way(v)));
 }
 
-function matches(want, have) {
+// final: also the props that settle once the neighbours stand.
+function matches(want, have, {final = false} = {}) {
   const p = placement(want.name, want.props);
   return p !== null && strip(want.name) === strip(have.name) &&
-    p.check.every((key) => String(want.props?.[key]) === String(have.props?.[key]));
+    [...p.check, ...(final ? p.final || [] : [])].every((key) => String(want.props?.[key] ?? CYCLE[strip(want.name)]?.[1][0]) === String(have.props?.[key]));
 }
 
 module.exports = {placement, skip, matches, itemOf, YAW, DIRS};
