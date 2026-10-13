@@ -422,8 +422,28 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
     // The pathfinder may neither break nor place in a cell of the schematic, nor dig under the site or through
     // a support; in the site's air cells it may climb on dirt (19 high: the bots could not get up, 2026-10-13).
     const inSite = (p) => p.x >= lo.x && p.x <= hi.x && p.z >= lo.z && p.z <= hi.z;
-    const vetoBreak = (blk) => (inSite(blk.position) && (plan.cells.has(keyOf(blk.position)) || pillars.has(keyOf(blk.position)) || blk.position.y < lo.y) ? 100 : 0);
+    // A bot that found no path twice (walled in by the build, sandbox 2026-10-13) may dig out through plain
+    // blocks of the build; the repair puts them back. Never containers, redstone parts or what hangs on them.
+    let noPath = 0;
+    const PLAIN = /^(stone|cobblestone|glass|target|redstone_lamp|note_block|dirt|stone_slab|smooth_stone_slab|stone_bricks)$/;
+    const vetoBreak = (blk) => {
+      const k = keyOf(blk.position);
+      if (!inSite(blk.position)) return 0;
+      if (blk.position.y < lo.y || pillars.has(k)) return 100;
+      if (!plan.cells.has(k)) return 0;
+      return noPath >= 2 && PLAIN.test(blk.name) ? 0 : 100;
+    };
     const vetoPlace = (blk) => (inSite(blk.position) && plan.cells.has(keyOf(blk.position)) ? 100 : 0);
+    // Standing on a low block inside its own cell (a comparator): the pathfinder plans from that cell, finds
+    // no move and "moves" until its deadline (two bots stood on one for minutes). After a failed walk the
+    // bot takes that block out (picking it up) and the build places it again.
+    const unstick = async () => {
+      const f = bot.entity.position.floored();
+      const b = bot.blockAt(f);
+      if (!b || b.boundingBox === 'empty' || !plan.byKey.has(keyOf(f))) return;
+      r.emit?.('info', `standing on ${b.name} at ${keyOf(f)}: taking it out to get moving`);
+      await digAt(r, job, f, (n) => n === b.name).catch(() => guard(job));
+    };
     const mv = bot.pathfinder.movements;
     const scaffold = mv.scafoldingBlocks;
     const skip = new Map(); // key -> until
@@ -473,9 +493,15 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
         } catch (e) {
           guard(job);
           // A chest the bot finds no way to (high up in the build) is tried again later, from elsewhere.
-          if (/could not reach/.test(e.message)) { r.emit?.('info', `${e.message.slice(0, 100)}: building on with what it has`); return; }
+          if (/could not reach/.test(e.message)) {
+            noPath++;
+            r.emit?.('info', `${e.message.slice(0, 100)}: building on with what it has`);
+            await unstick();
+            return;
+          }
           throw e;
         }
+        noPath = 0;
         guard(job);
         const win = await bot.openContainer(block);
         try {
@@ -631,6 +657,35 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
           }
           continue;
         }
+        // 2a. A placed chest still to fill comes first, over several trips when the bot cannot carry it all
+        // (27 shears take 27 slots); nothing goes on top of it meanwhile (it would keep the chest shut).
+        const lids = new Set();
+        let pending = null;
+        for (const t of plan.targets) {
+          if (!t.items || !fillsNow(t) || filled.has(keyOf(t))) continue;
+          const h = stateAt(t.x, t.y, t.z);
+          if (!h || !placing.matches(t, h)) continue;
+          lids.add(`${t.x},${t.y + 1},${t.z}`);
+          if (!pending && !skip.has(keyOf(t))) pending = t;
+        }
+        if (pending) {
+          const fk = `fill:${keyOf(pending)}`; // one bot per chest (two would both put in what is missing); the hub's key format
+          if (r.world && !(await r.world.claim(r.name, fk))) {
+            skip.set(keyOf(pending), Date.now() + 5000);
+            continue;
+          }
+          try {
+            await fill(pending);
+          } catch (e) {
+            guard(job);
+            if (!/^missing material|could not reach|did not open/.test(e.message)) throw e;
+            skip.set(keyOf(pending), Date.now() + 30000);
+            r.emit?.('info', e.message.slice(0, 160));
+          } finally {
+            r.world?.release(r.name, fk);
+          }
+          continue;
+        }
         // 2. The next cell to place: in build order, with something to click and the item at hand or in a
         // chest. The deferred ones (power, observers, pistons) wait while an earlier cell is merely held.
         let open = 0, held = 0, next = null, above = null, late = null, repair = null, nextScore = Infinity;
@@ -658,7 +713,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
             if (!repair && (tries.get(k) || 0) < 3) repair = t;
             continue;
           }
-          if (!free(h.name)) continue;
+          if (!free(h.name) || lids.has(k)) continue;
           if (t.late && held) continue; // power last: not while an ordinary cell is only held by another bot
           if ((lacking.get(t.p.item) || 0) > Date.now()) { waiting.add(t.p.item); continue; }
           const w = t.p.ways.find((w) => solid(stateAt(t.x + w.against[0], t.y + w.against[1], t.z + w.against[2])?.name));
@@ -782,6 +837,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
           const eye = bot.entity.position.offset(0, 1.62, 0);
           if (inCell || eye.distanceTo(v(t).offset(w.against[0] + 0.5, w.against[1] + 0.5, w.against[2] + 0.5)) > 4.5) {
             await goNear(r, job, t.x, t.y, t.z, 4, {goal: new GoalBeside(t, 4), doing: `walking to place ${t.name} at ${k}`});
+            noPath = 0;
           }
           guard(job);
           const item = bot.inventory.items().find((i) => i.name === t.p.item);
@@ -819,12 +875,14 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
           if (h?.name === t.name) placed.add(k);
           if (h && placing.matches(t, h)) {
             lastProgress = Date.now();
-            if (t.items && fillsNow(t)) await fill(t).catch((e) => { guard(job); r.emit?.('info', e.message.slice(0, 160)); });
+            // a chest with contents is filled by the next loop (2a), before anything goes on top
           }
           else skip.set(k, Date.now() + 30000); // try the others, then again (or dig it out: the repair)
         } catch (e) {
           guard(job);
           if (!/could not reach/.test(e.message)) throw e;
+          noPath++;
+          await unstick();
           skip.set(k, Date.now() + 30000);
           stalled(`could not reach ${k}`);
         } finally {
