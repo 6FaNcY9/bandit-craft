@@ -40,9 +40,9 @@ const NATURAL = /^(stone|deepslate|dirt|grass_block|coarse_dirt|rooted_dirt|podz
 const KEEP_RE = /^(stick|[a-z_]+_planks|coal|charcoal|torch|crafting_table|furnace)$/;
 const FOOD_BELOW = 14; // fetch food from the supply chest when hungry and carrying none
 const FOOD_RETRY_MS = 600000; // an empty chest is not worth a walk every minute
-const RESUMABLE = new Set(['mine', 'chop', 'shift', 'goto', 'deposit', 'follow', 'come', 'guard', 'build', 'schematic', 'excavate', 'shaft', 'level', 'seal', 'hunt', 'bed', 'homebed', 'treefarm', 'wheatfarm', 'tidy']);
+const RESUMABLE = new Set(['mine', 'chop', 'shift', 'goto', 'deposit', 'follow', 'come', 'guard', 'build', 'schematic', 'produce', 'excavate', 'shaft', 'level', 'seal', 'hunt', 'bed', 'homebed', 'treefarm', 'wheatfarm', 'tidy']);
 // Long jobs that survive a restart (see keptOf, saved by server.js, reported by workers).
-const KEEP = new Set(['shift', 'guard', 'mine', 'chop', 'build', 'schematic', 'excavate', 'shaft', 'level', 'seal', 'hunt', 'homebed', 'treefarm', 'wheatfarm']); // a resumed build/excavate skips what is done
+const KEEP = new Set(['shift', 'guard', 'mine', 'chop', 'build', 'schematic', 'produce', 'excavate', 'shaft', 'level', 'seal', 'hunt', 'homebed', 'treefarm', 'wheatfarm']); // a resumed build/excavate skips what is done
 const MAX_INTERRUPTIONS = 3; // deaths/disconnects of one job before it is given up
 const TOOL_RE = /_(pickaxe|axe|shovel|hoe|sword)$|^(shears|bow|crossbow|fishing_rod|shield|trident|flint_and_steel|elytra)$/;
 
@@ -193,6 +193,8 @@ const VALIDATE = {
     if (!Array.isArray(chests) || chests.length > 64) throw new Error('chests must be a list of at most 64 x,y,z');
     return {file: a.file, origin: xyz(a.origin || {}), rotation: a.rotation ?? 0, mirror: a.mirror ?? 'none', chests: chests.map(xyz)};
   },
+  // The materials for that schematic build, made into `store` (the build's chests are counted too).
+  produce: (a) => ({...VALIDATE.schematic(a), store: xyz(a.store || {})}),
   // Kill (shear) `count` animals of one kind within `radius` of x,y,z and pick the drops up.
   hunt: (a) => {
     if (!Object.hasOwn(huntJob.ANIMALS, a.animal)) throw new Error(`animal must be one of ${Object.keys(huntJob.ANIMALS).join(', ')}`);
@@ -1785,9 +1787,53 @@ const buildContext = (r) => {
   };
 };
 const build = buildJob.makeBuild({goNear, guard, sleep, goals, digAt, withdraw: buildWithdraw, runJob: buildRunJob, gatherContext: buildContext});
+const SCHEMATIC_DIR = require('node:path').join(process.env.STATE_DIR || '.', 'schematics');
 const schematic = buildJob.makeSchematic({goNear, guard, sleep, goals, digAt, natural: NATURAL,
-  dir: require('node:path').join(process.env.STATE_DIR || '.', 'schematics'),
+  dir: SCHEMATIC_DIR,
   deposit: (r, job, c) => JOBS.deposit(r, child(job, {type: 'deposit', args: {x: c.x, y: c.y, z: c.z}}))});
+
+// Material production for a schematic build (production.js): one short chain at a time (gather, smelt,
+// craft, each into the store), until the store and the build's chests hold what the build still needs.
+// A step one bot works on is left to the others (this process's bots); a failed step rests 10 minutes.
+const productionLib = require('./production');
+const PRODUCING = new Map(); // step key -> {by, until}
+async function produce(r, job) {
+  const plan = await buildJob.schematicPlan(SCHEMATIC_DIR, job.args);
+  const {store} = job.args;
+  const chests = [store, ...job.args.chests.filter((c) => c.x !== store.x || c.y !== store.y || c.z !== store.z)];
+  const dim = normDim(r.bot.game?.dimension);
+  for (;;) {
+    guard(job);
+    const need = buildJob.stillNeeded(r.bot, plan);
+    const stock = await buildJob.readStock(r, job, chests, {goNear, guard});
+    const now = Date.now();
+    for (const [k, t] of PRODUCING) if (t.until < now || t.by === r.name) PRODUCING.delete(k);
+    const next = productionLib.nextChain({need, stock, taken: new Set(PRODUCING.keys()), store});
+    if (next.idle) {
+      job.progress = next.idle;
+      if (/all it needs/.test(next.idle)) return;
+      job.t.doing = `waiting: ${next.idle}`;
+      await sleep(60000);
+      continue;
+    }
+    PRODUCING.set(next.key, {by: r.name, until: now + 30 * 60000});
+    job.progress = next.label;
+    job.t.doing = `producing: ${next.label}`;
+    try {
+      for (const [type, args] of next.chain) {
+        guard(job);
+        await JOBS[type](r, child(job, {type, args: VALIDATE[type](args)}));
+      }
+    } catch (e) {
+      guard(job);
+      r.emit('info', `produce: ${next.label} failed, resting it 10 min: ${e.message.slice(0, 100)}`);
+      PRODUCING.set(next.key, {by: '-', until: Date.now() + 10 * 60000});
+    } finally {
+      if (PRODUCING.get(next.key)?.by === r.name) PRODUCING.delete(next.key);
+      buildJob.forgetChest(dim, store); // the chain changed what the store holds
+    }
+  }
+}
 
 const {grave} = gravesJob.makeGraves({goNear, guard, sleep, deposit: (r, job) => JOBS.deposit(r, child(job, {type: 'deposit', args: r.supplyChest}))});
 const {hunt, bed} = huntJob.makeHunt({goNear, guard, sleep, goals, waitCalm, crafting, at});
@@ -2209,6 +2255,7 @@ const JOBS = {
 
   build: (r, job) => build(r, job),
   schematic: (r, job) => schematic(r, job),
+  produce: (r, job) => produce(r, job),
   // Dig out a box top-down (an underground room). Only natural ground goes: anything a player or a
   // bot placed (cobblestone walls, chests, torches, planks ...) stays, and so do protected areas.
   async excavate(r, job) {

@@ -370,6 +370,48 @@ function schematicPlan(dir, {file, origin, rotation = 0, mirror = 'none'}) {
   return SCHEMATIC_PLANS.get(k);
 }
 
+const chestKey = (dim, c) => `${dim}:${c.x},${c.y},${c.z}`;
+function noteChest(dim, c, win) {
+  const items = new Map();
+  for (const it of win.containerItems()) items.set(it.name, (items.get(it.name) || 0) + it.count);
+  CHEST_STOCK.set(chestKey(dim, c), {items, t: Date.now()});
+}
+
+// What a schematic build still needs, {item: count}: the block of every cell not yet as in the schematic
+// (two for a double slab) and the contents of a container not yet placed.
+function stillNeeded(bot, plan) {
+  const need = {};
+  const add = (item, n) => { need[item] = (need[item] || 0) + n; };
+  for (const t of plan.targets) {
+    const b = bot.blockAt(new Vec3(t.x, t.y, t.z));
+    if (b && placing.matches(t, {name: b.name, props: b.getProperties()})) continue;
+    add(t.p.item, t.p.again ? 2 : 1);
+    for (const it of t.items || []) add(it.name, it.count);
+  }
+  return need;
+}
+
+// The summed contents of chests, from what bots saw in the last 10 minutes; a chest not seen is opened.
+async function readStock(r, job, chests, {goNear, guard}) {
+  const dim = normDim(r.bot.game?.dimension);
+  const total = {};
+  for (const c of chests) {
+    let s = CHEST_STOCK.get(chestKey(dim, c));
+    if (!s || Date.now() - s.t > 600000) {
+      await goNear(r, job, c.x, c.y, c.z, 3, {doing: `counting the chest at ${c.x} ${c.y} ${c.z}`});
+      guard(job);
+      const block = r.bot.blockAt(new Vec3(c.x, c.y, c.z));
+      if (!block || !/chest|barrel/.test(block.name)) throw new Error(`no chest at ${c.x} ${c.y} ${c.z}`);
+      const win = await r.bot.openContainer(block);
+      try { noteChest(dim, c, win); } finally { win.close(); }
+      s = CHEST_STOCK.get(chestKey(dim, c));
+    }
+    for (const [n, k] of s.items) total[n] = (total[n] || 0) + k;
+  }
+  return total;
+}
+const forgetChest = (dim, c) => CHEST_STOCK.delete(chestKey(dim, c));
+
 // Turn to `look` and click `way` (placing.js) on the cell `t` while sneaking, so a chest or hopper clicked
 // is placed against instead of opened. mineflayer 4.39: look(force=true) never sends the turn, and look()
 // resolves on the yaw while the pitch follows at 0.15 rad per tick (tools/mcbots-placetest found both).
@@ -469,12 +511,8 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
     // to chests known to hold the item first, then to ones not seen for 10 minutes (a crew restocks), and
     // never to one seen without it (three bots walked all 57 filler chests for one item, sandbox 2026-10-13).
     const stock = CHEST_STOCK;
-    const ckOf = (c) => `${dim}:${c.x},${c.y},${c.z}`;
-    const note = (c, win) => {
-      const items = new Map();
-      for (const it of win.containerItems()) items.set(it.name, (items.get(it.name) || 0) + it.count);
-      stock.set(ckOf(c), {items, t: Date.now()});
-    };
+    const ckOf = (c) => chestKey(dim, c);
+    const note = (c, win) => noteChest(dim, c, win);
     const holds = (c, item) => {
       const s = stock.get(ckOf(c));
       return !s || Date.now() - s.t > 600000 ? 0.5 : (s.items.get(item) || 0) > 0 ? 1 : 0;
@@ -918,4 +956,4 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
 }
 
 module.exports = {validate, step, removeStep, materials, shortfall, formatShortfall, countHave, gatherPlan, GATHER, makeBuild, MAX_BLOCKS, PLANTS, RECORDS,
-  makeSchematic, schematicPlan, clickFace, SCHEMATIC_RE};
+  makeSchematic, schematicPlan, clickFace, SCHEMATIC_RE, stillNeeded, readStock, forgetChest};
