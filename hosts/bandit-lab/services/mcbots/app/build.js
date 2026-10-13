@@ -343,6 +343,8 @@ const RESERVE_SLOTS = 4; // inventory slots a restock leaves free (drops, a tool
 const SCAFFOLD = 'dirt';
 const SCAFFOLD_MAX = 32; // the highest pillar the build puts up (the sorter needs 14 for a hopper at its edge)
 const BELOW = {against: [0, -1, 0], face: [0, 1, 0], cursor: null, look: null};
+// What does not keep a chest below it shut (vanilla: only a full solid block on top does, isRedstoneConductor).
+const OPEN_LID = /hopper|glass|slab|chest|stairs|trapdoor|fence|wall|pane|leaves|composter|lantern|torch|rail|redstone_wire|repeater|comparator|carpet|button|lever|shulker_box/;
 // Blocks that pop off when the block they stand on or hang from goes: never propped by a temporary block
 // in a schematic cell (taking it out would drop them; a comparator stood on dirt in an observer's cell).
 const ATTACHED = /(^|_)(redstone_wire|repeater|comparator|rail|torch|button|lever|carpet|pressure_plate|door|ladder|lantern|bed)$/;
@@ -742,7 +744,8 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
           } catch (e) {
             guard(job);
             if (!/^missing material|could not reach|did not open/.test(e.message)) throw e;
-            skip.set(keyOf(pending), Date.now() + 30000);
+            if (/could not reach/.test(e.message)) { noPath++; await unstick(); }
+            skip.set(keyOf(pending), Date.now() + 60000);
             r.emit?.('info', e.message.slice(0, 160));
           } finally {
             r.world?.release(r.name, fk);
@@ -776,7 +779,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
             if (!repair && (tries.get(k) || 0) < 3) repair = t;
             continue;
           }
-          if (!free(h.name) || lids.has(k)) continue;
+          if (!free(h.name) || (lids.has(k) && !OPEN_LID.test(t.name))) continue;
           if (t.late && held) continue; // power last: not while an ordinary cell is only held by another bot
           if ((lacking.get(t.p.item) || 0) > Date.now()) { waiting.add(t.p.item); continue; }
           const w = t.p.ways.find((w) => solid(stateAt(t.x + w.against[0], t.y + w.against[1], t.z + w.against[2])?.name));

@@ -761,10 +761,11 @@ async function waitCalm(r, job) {
 
 // Another bot reported a hostile within 8 blocks of where we are headed:
 // give it up to 10 s to move on or die (reports expire), then go anyway. A bot that can fight does not wait.
-async function waitSafe(r, job, x, z) {
+async function waitSafe(r, job, x, z, y = null) {
   if (r.combat?.fit?.()) return; // armed and healthy: combat clears the mob when it comes close
   const dim = normDim(r.bot.game?.dimension);
-  for (let i = 0; i < 10 && r.world.hostilesNear(x, z, dim, 8).length; i++) {
+  // Mobs 30 blocks below in the dark under a build held a crew 10 s at every walk (sandbox, 2026-10-13).
+  for (let i = 0; i < 10 && r.world.hostilesNear(x, z, dim, 8, y).length; i++) {
     job.progress = 'waiting: hostile near target';
     job.t.doing = 'waiting: a hostile mob is near the target';
     await waitCalm(r, job);
@@ -861,7 +862,7 @@ async function goLeg(r, job, x, y, z, dist, {brave = false, goal = null, doing =
     // again instead of failing the job, unless the deadline or a stop hit.
     for (let tries = 0; ; tries++) {
       try {
-        if (!brave) await waitSafe(r, job, x, z);
+        if (!brave) await waitSafe(r, job, x, z, y);
         await r.bot.pathfinder.goto(goal || new goals.GoalNear(x, y, z, dist)); // settledGoto on a live bot
         return;
       } catch (e) {
@@ -1674,7 +1675,7 @@ async function collect(r, job, matching, count, what) {
     }
     try {
       if (wood) await unpillar(r, job, pos);
-      await waitSafe(r, job, pos.x, pos.z);
+      await waitSafe(r, job, pos.x, pos.z, pos.y);
       if (!(await digAt(r, job, pos))) {
         r.skip.set(key, Date.now() + 300000); // not dug by us: do not count it, try another block
         continue;
@@ -1819,11 +1820,13 @@ async function produce(r, job) {
     PRODUCING.set(next.key, {by: r.name, until: now + 30 * 60000});
     job.progress = next.label;
     job.t.doing = `producing: ${next.label}`;
+    r.emit('info', `produce: ${next.label}`);
     try {
       for (const [type, args] of next.chain) {
         guard(job);
         await JOBS[type](r, child(job, {type, args: VALIDATE[type](args)}));
       }
+      r.emit('info', `produce: done ${next.label}`);
     } catch (e) {
       guard(job);
       r.emit('info', `produce: ${next.label} failed, resting it 10 min: ${e.message.slice(0, 100)}`);

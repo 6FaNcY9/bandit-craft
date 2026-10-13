@@ -5415,3 +5415,15 @@ require('./crafting');
   assert.deepStrictEqual(nextChain({need: {white_wool: 2}, store}), {idle: 'nothing the bots can make: white_wool'});
   console.log('production: next chains ok');
 }
+
+// hostilesNear with a height: a mob in a cave far below the target is not near it.
+{
+  const assert = require('node:assert/strict');
+  const {WorldModel} = require('./world');
+  const w = new WorldModel();
+  w.mobs.set('overworld:1', {id: 1, type: 'zombie', x: 0, y: 64, z: 0, dim: 'overworld', t: w.now()});
+  w.mobs.set('overworld:2', {id: 2, type: 'zombie', x: 3, y: 30, z: 0, dim: 'overworld', t: w.now()});
+  assert.strictEqual(w.hostilesNear(0, 0, 'overworld', 8).length, 2, 'without a height as before');
+  assert.deepStrictEqual(w.hostilesNear(0, 0, 'overworld', 8, 66).map((m) => m.id), [1]);
+  console.log('world: hostiles near a height ok');
+}
