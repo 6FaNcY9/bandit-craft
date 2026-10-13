@@ -503,7 +503,15 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
         }
         noPath = 0;
         guard(job);
-        const win = await bot.openContainer(block);
+        let win;
+        try {
+          win = await bot.openContainer(block);
+        } catch (e) {
+          guard(job);
+          if (!/did not open/.test(e.message)) throw e;
+          r.emit?.('info', `the chest at ${c.x} ${c.y} ${c.z} did not open: trying the next one`);
+          continue;
+        }
         try {
           note(c, win);
           for (const it of win.containerItems().filter((i) => i.name === item)) {
