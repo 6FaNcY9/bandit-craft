@@ -30,6 +30,13 @@ async function parseLitematic(buffer) {
       if (!Array.isArray(v) || v.length !== 2 || !v.every(Number.isInteger)) throw new Error(`region ${region}: invalid BlockStates long`);
       return (BigInt(v[0] >>> 0) << 32n) | BigInt(v[1] >>> 0);
     });
+    // Container contents (a sorter's filter items) by region-local position, attached to their block.
+    const items = new Map();
+    for (const t of Array.isArray(r.TileEntities) ? r.TileEntities : []) {
+      if (!Array.isArray(t?.Items) || !t.Items.length || ![t.x, t.y, t.z].every(Number.isInteger)) continue;
+      items.set(`${t.x},${t.y},${t.z}`, t.Items.map((i) => ({slot: Number(i.Slot), name: String(i.id).replace(/^minecraft:/, ''), count: Number(i.Count ?? i.count ?? 1)}))
+        .filter((i) => Number.isInteger(i.slot) && i.count > 0).sort((a, b) => a.slot - b.slot));
+    }
     const mask = (1n << BigInt(bits)) - 1n;
     for (let i = 0; i < count; i++) {
       const bit = i * bits, word = Math.floor(bit / 64), shift = bit % 64;
@@ -39,7 +46,9 @@ async function parseLitematic(buffer) {
       if (!p) throw new Error(`region ${region}: bad palette index at block ${i}`);
       const name = p.Name.replace(/^minecraft:/, '');
       if (AIR.has(name)) continue;
-      const b = {x: origin.x + i % size.x, y: origin.y + Math.floor(i / (size.x * size.z)), z: origin.z + Math.floor(i / size.x) % size.z, name, props: {...p.Properties}};
+      const lx = i % size.x, ly = Math.floor(i / (size.x * size.z)), lz = Math.floor(i / size.x) % size.z;
+      const b = {x: origin.x + lx, y: origin.y + ly, z: origin.z + lz, name, props: {...p.Properties}};
+      if (items.has(`${lx},${ly},${lz}`)) b.items = items.get(`${lx},${ly},${lz}`);
       blocks.push(b);
       for (const ax of AXES) {
         min[ax] = Math.min(min[ax], b[ax]);
@@ -62,7 +71,8 @@ function billOfMaterials(blocks, version = '26.1') {
   const data = mcData(version);
   if (!data) throw new Error(`unsupported Minecraft version: ${version}`);
   const items = new Map(), unknown = new Map();
-  for (const {name, props = {}} of blocks) {
+  for (const {name, props = {}, items: inside = []} of blocks) {
+    for (const it of inside) if (Object.hasOwn(data.itemsByName, it.name)) items.set(it.name, (items.get(it.name) || 0) + it.count);
     if (SKIP.has(name) || props.half === 'upper' || props.part === 'head') continue;
     const mapped = itemOf(name);
     const count = /_slab$/.test(name) && props.type === 'double' ? 2 : Number(props.candles ?? props.pickles ?? props.eggs ?? (name === 'snow' ? props.layers : undefined) ?? 1);
@@ -122,7 +132,7 @@ function placeSchematic(parsed, {origin, rotation = 0, mirror = 'none'}) {
       if (mirror === 'front_back') r = 8 - r;
       props.rotation = String((r + rotation / 90 * 4 + 16) % 16);
     }
-    return {x: origin.x + x, y: origin.y + b.y + parsed.offset.y, z: origin.z + z, name: b.name, props};
+    return {x: origin.x + x, y: origin.y + b.y + parsed.offset.y, z: origin.z + z, name: b.name, props, ...(b.items ? {items: b.items} : {})};
   }).sort(byPosition);
 }
 

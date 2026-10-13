@@ -978,7 +978,7 @@ const withinReach = (bot, pos) => bot.entity.position.offset(0, 1.62, 0).distanc
 // true only when this bot dug the block; false when it was gone already, changed, or the dig got
 // no answer. expect(name) says which block may be dug (default: the one there now); it is checked
 // again after every walk and equip, so a block swapped meanwhile (a player's torch) stays.
-async function digAt(r, job, pos, expect = null) {
+async function digAt(r, job, pos, expect = null, {pickup = true} = {}) {
   const {bot} = r;
   let block = bot.blockAt(pos);
   if (!block || block.name.endsWith('air')) return false;
@@ -1052,7 +1052,9 @@ async function digAt(r, job, pos, expect = null) {
       return false;
     }
   }
-  // Walk over the drops near the block (items merge and fly a little).
+  // Walk over the drops near the block (items merge and fly a little). A schematic site's ground is left
+  // lying: three bots chased each other's dirt for a minute per block (sandbox, 2026-10-13).
+  if (!pickup) return true;
   await sleep(400);
   const drops = Object.values(bot.entities).filter((e) => e.name === 'item' && e.position.distanceTo(pos) <= 4);
   for (const d of drops) {

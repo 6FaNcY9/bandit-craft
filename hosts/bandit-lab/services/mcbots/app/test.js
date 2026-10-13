@@ -5242,3 +5242,30 @@ require('./crafting');
     deferred: new Set(), unsupported: [], skipped: 0});
   console.log('schematic: placement and build order ok');
 })().catch((e) => { console.error(e); process.exitCode = 1; });
+
+// Container contents ride on their block, sorted by slot, and count in the bill of materials.
+(async () => {
+  const assert = require('node:assert/strict');
+  const nbt = require('prismarine-nbt');
+  const {gzipSync} = require('node:zlib');
+  const {parseLitematic, billOfMaterials, placeSchematic} = require('./schematic');
+  const c = (value) => ({type: 'compound', value});
+  const item = (slot, id, count) => ({Slot: {type: 'byte', value: slot}, id: {type: 'string', value: id}, Count: {type: 'byte', value: count}});
+  const region = c({
+    Position: c({x: {type: 'int', value: 0}, y: {type: 'int', value: 0}, z: {type: 'int', value: 0}}),
+    Size: c({x: {type: 'int', value: 2}, y: {type: 'int', value: 1}, z: {type: 'int', value: 1}}),
+    BlockStatePalette: {type: 'list', value: {type: 'compound', value: [{Name: {type: 'string', value: 'minecraft:air'}}, {Name: {type: 'string', value: 'minecraft:hopper'}}]}},
+    BlockStates: {type: 'longArray', value: [[0, 4]]}, // cell 0 air, cell 1 hopper (2 bits each)
+    TileEntities: {type: 'list', value: {type: 'compound', value: [
+      {x: {type: 'int', value: 1}, y: {type: 'int', value: 0}, z: {type: 'int', value: 0}, Items: {type: 'list', value: {type: 'compound', value: [item(1, 'minecraft:shears', 1), item(0, 'minecraft:snowball', 2)]}}},
+      {x: {type: 'int', value: 0}, y: {type: 'int', value: 0}, z: {type: 'int', value: 0}, Items: {type: 'list', value: {type: 'compound', value: []}}},
+    ]}},
+  });
+  const buf = gzipSync(nbt.writeUncompressed({type: 'compound', name: '', value: {Regions: c({r: region})}}));
+  const s = await parseLitematic(buf);
+  const want = [{slot: 0, name: 'snowball', count: 2}, {slot: 1, name: 'shears', count: 1}];
+  assert.deepStrictEqual(s.blocks, [{x: 0, y: 0, z: 0, name: 'hopper', props: {}, items: want}]);
+  assert.deepStrictEqual(billOfMaterials(s.blocks).items, {snowball: 2, hopper: 1, shears: 1});
+  assert.deepStrictEqual(placeSchematic(s, {origin: {x: 5, y: 6, z: 7}})[0].items, want);
+  console.log('schematic: container contents ok');
+})().catch((e) => { console.error(e); process.exitCode = 1; });

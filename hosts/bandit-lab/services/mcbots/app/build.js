@@ -337,6 +337,12 @@ const placing = require('./placing');
 const SCHEMATIC_RE = /^[\w.-]{1,64}\.litematic$/;
 const VEGETATION = /_(log|leaves|wood)$|^(vine|snow|sweet_berry_bush|bamboo|sugar_cane|cactus)$/; // cleared from the site like ground
 const RESERVE_SLOTS = 4; // inventory slots a restock leaves free (drops, a tool)
+// Floating parts (most of the owner's sorter hangs in the air, 1522 of 1770 cells had no neighbour to
+// click) get a pillar of this under them, in cells that are air in the schematic; dirt, so the clear pass
+// takes it out again at the end, and after a restart, when the record of the pillars is gone.
+const SCAFFOLD = 'dirt';
+const SCAFFOLD_MAX = 32; // the highest pillar the build puts up (the sorter needs 14 for a hopper at its edge)
+const BELOW = {against: [0, -1, 0], face: [0, 1, 0], cursor: null, look: null};
 
 // One parse per file and placement, shared by the bots of this process.
 const SCHEMATIC_PLANS = new Map();
@@ -379,7 +385,7 @@ async function clickFace(bot, t, w, sleep) {
   }
 }
 
-function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, natural, dir, waitMs = WAIT_MS}) {
+function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, natural, dir, waitMs = 5 * WAIT_MS}) {
   // Near enough to click the cell, never standing in it or under it.
   class GoalBeside extends goals.GoalNear {
     constructor(t, range) {
@@ -408,15 +414,22 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
     const placed = recordOf(dim, {blocks: plan.targets.map(keyOf)}); // ours: may be dug again to repair
     const ours = (k, name) => placed.has(k) && plan.byKey.get(k)?.p.item === placing.itemOf(name);
     const clearable = (k, name) => natural.test(name) || VEGETATION.test(name) || ours(k, name);
-    const veto = (blk) => (insideAreas([[lo.x, lo.z, hi.x, hi.z]], blk.position.x, blk.position.z) ? 100 : 0);
+    // The pathfinder may neither break nor place in a cell of the schematic, nor dig under the site or through
+    // a support; in the site's air cells it may climb on dirt (19 high: the bots could not get up, 2026-10-13).
+    const inSite = (p) => p.x >= lo.x && p.x <= hi.x && p.z >= lo.z && p.z <= hi.z;
+    const vetoBreak = (blk) => (inSite(blk.position) && (plan.cells.has(keyOf(blk.position)) || pillars.has(keyOf(blk.position)) || blk.position.y < lo.y) ? 100 : 0);
+    const vetoPlace = (blk) => (inSite(blk.position) && plan.cells.has(keyOf(blk.position)) ? 100 : 0);
     const mv = bot.pathfinder.movements;
     const scaffold = mv.scafoldingBlocks;
     const skip = new Map(); // key -> until
     const tries = new Map(); // key -> repairs done
     const lacking = new Map(); // item -> until: not in any chest, looked again after 5 min
     const stuck = new Map(); // key -> what is in the way that the bot may not dig
+    const pillars = recordOf(dim, {blocks: ['scaffold', ...plan.targets.map(keyOf)]}); // cells holding a support pillar
+    const tempFor = new Map(); // a support in a cell of the schematic (a hopper loop) -> the cell that needed it
+    let allPlaced = false; // last loop found every cell placed: the pillars come out
     const total = plan.targets.length;
-    let lastProgress = Date.now(), first = true, final = false;
+    let lastProgress = Date.now(), lastDone = -1, first = true, final = false;
     const stalled = (what) => {
       if (Date.now() - lastProgress > waitMs) throw new Error(`no progress for ${Math.round(waitMs / 1000)} s: ${what}`);
     };
@@ -447,6 +460,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
         need.set(t.p.item, n);
       }
       if (!need.has(want)) need.set(want, 1);
+      if ((count()[SCAFFOLD] || 0) < 32) need.set(SCAFFOLD, Math.max(need.get(SCAFFOLD) || 0, 64)); // to climb and to prop
       for (const [item, n] of need) {
         for (const c of chests) {
           const left = n - (count()[item] || 0);
@@ -464,8 +478,8 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
     }
 
     try {
-      mv.exclusionAreasBreak.push(veto);
-      mv.exclusionAreasPlace.push(veto);
+      mv.exclusionAreasBreak.push(vetoBreak);
+      mv.exclusionAreasPlace.push(vetoPlace);
       const wanted = new Set(plan.targets.map((t) => bot.registry.itemsByName[t.p.item]?.id));
       mv.scafoldingBlocks = scaffold.filter((id) => !wanted.has(id)); // never pillar with the build's material
       for (;;) {
@@ -474,19 +488,33 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
         for (const [k, until] of skip) if (until < now) skip.delete(k);
         // 1. The site, top down: ground, trees and wrong blocks of ours come out of cells that are air
         // in the schematic or hold another block there. Anything else is the owner's: reported, never dug.
+        // Each bot takes the cell of the top layer nearest to it, so a crew spreads out (in scan order all
+        // three queued for the same block and cleared 2-3 a minute, sandbox 2026-10-13).
         let clear = null;
         stuck.clear();
-        for (let y = hi.y; y >= lo.y && !clear; y--) {
-          for (let z = lo.z; z <= hi.z && !clear; z++) {
-            for (let x = lo.x; x <= hi.x; x++) {
+        const me = bot.entity.position;
+        for (let y = hi.y; y >= lo.y - 1 && !clear; y--) {
+          let best = Infinity;
+          for (let z = lo.z - 1; z <= hi.z + 1; z++) {
+            for (let x = lo.x - 1; x <= hi.x + 1; x++) {
               const k = `${x},${y},${z}`;
+              // Next to the site and under it only the build's own supports come out, at the end.
+              if ((!inSite({x, z}) || y < lo.y) && !(allPlaced && pillars.has(k))) continue;
               const h = stateAt(x, y, z);
               if (!h || free(h.name) || skip.has(k)) continue;
               const t = plan.byKey.get(k);
               if (t ? h.name === t.name : plan.cells.has(k)) continue; // the right block (its state is the build's job), a piston head
+              // A pillar stays until all is placed; a support in a cell of the schematic only until the cell that
+              // needed it stands (then the real block goes there).
+              const req = tempFor.get(k), reqT = req && plan.byKey.get(req);
+              if (pillars.has(k) && !allPlaced && !(reqT && placing.matches(reqT, stateAt(reqT.x, reqT.y, reqT.z) || {name: '?'}))) continue;
+              if (!t && h.name === SCAFFOLD && !allPlaced) continue; // dirt in an air cell: a support or a climb, out at the end
               if (!clearable(k, h.name)) { stuck.set(k, h.name); continue; }
-              clear = {x, y, z, name: h.name, k};
-              break;
+              // A cell with a free side first: an inner cell shows only its top, which the walk cannot reach
+              // from below and ran into its timeout for every block. The rest opens up from the edges.
+              const side = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => free(stateAt(x + dx, y, z + dz)?.name ?? 'stone'));
+              const d = (x + 0.5 - me.x) ** 2 + (y + 0.5 - me.y) ** 2 + (z + 0.5 - me.z) ** 2 + (side ? 0 : 1e6);
+              if (d < best) { best = d; clear = {x, y, z, name: h.name, k}; }
             }
           }
         }
@@ -495,7 +523,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
           if (r.world && !(await r.world.claim(r.name, k))) { skip.set(clear.k, now + 5000); continue; }
           try {
             job.t.doing = `clearing ${clear.name} at ${clear.x} ${clear.y} ${clear.z} from the build site`;
-            if (await digAt(r, job, v(clear), (n) => n === clear.name)) { placed.delete(clear.k); lastProgress = Date.now(); }
+            if (await digAt(r, job, v(clear), (n) => n === clear.name, {pickup: false})) { placed.delete(clear.k); pillars.delete(clear.k); tempFor.delete(clear.k); lastProgress = Date.now(); }
             else skip.set(clear.k, Date.now() + 30000);
           } catch (e) {
             guard(job);
@@ -509,7 +537,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
         }
         // 2. The next cell to place: in build order, with something to click and the item at hand or in a
         // chest. The deferred ones (power, observers, pistons) wait while an earlier cell is merely held.
-        let open = 0, held = 0, next = null, repair = null;
+        let open = 0, held = 0, next = null, late = null, repair = null;
         const waiting = new Set();
         for (const t of plan.targets) {
           const k = keyOf(t);
@@ -523,11 +551,52 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
             continue;
           }
           if (!free(h.name)) continue;
-          if (t.late && held) continue;
+          if (t.late && held) continue; // power last: not while an ordinary cell is only held by another bot
           if ((lacking.get(t.p.item) || 0) > Date.now()) { waiting.add(t.p.item); continue; }
           const w = t.p.ways.find((w) => solid(stateAt(t.x + w.against[0], t.y + w.against[1], t.z + w.against[2])?.name));
-          if (w) next = {t, w};
+          if (w && t.late) late ??= {t, w};
+          else if (w) next = {t, w};
         }
+        // 3. No ordinary cell to click: a pillar under the open cell that needs the shortest one (only cells
+        // that can be placed on the block below, only through air cells of the schematic, down to a solid
+        // block). Power sources, observers and pistons come after that, and get pillars last.
+        // How to make an air cell of the schematic solid with dirt: one block against a solid neighbour, else
+        // a pillar from the solid block below it. {x, y, z, w, height} of the first dirt block, or null.
+        const airCell = (x, y, z) => !plan.cells.has(`${x},${y},${z}`) && free(stateAt(x, y, z)?.name ?? 'stone');
+        // In a cell of the schematic not yet placed only one block against a neighbour, and only when nothing
+        // else helps (a closed hopper loop: each hopper needs the next one standing).
+        const supportAt = (x, y, z) => {
+          const inPlan = plan.byKey.has(`${x},${y},${z}`) && free(stateAt(x, y, z)?.name ?? 'stone');
+          if (!airCell(x, y, z) && !inPlan) return null;
+          for (const f of FACES) {
+            if (solid(stateAt(x + f[0], y + f[1], z + f[2])?.name)) return {x, y, z, w: {against: f, face: f.map((n) => -n), cursor: null, look: null}, height: inPlan ? 50 : 1};
+          }
+          if (inPlan) return null;
+          let b = y - 1;
+          while (b > y - SCAFFOLD_MAX && airCell(x, b, z)) b--;
+          return solid(stateAt(x, b, z)?.name) ? {x, y: b + 1, z, w: BELOW, height: y - b} : null;
+        };
+        const pillarFor = (lateOnes) => {
+          let best = null;
+          for (const t of plan.targets) {
+            const k = keyOf(t);
+            if (t.late !== lateOnes || stuck.has(k) || skip.has(k)) continue;
+            const h = stateAt(t.x, t.y, t.z);
+            if (!h || placing.matches(t, h, {final}) || !free(h.name)) continue;
+            for (const w of t.p.ways) {
+              const sup = supportAt(t.x + w.against[0], t.y + w.against[1], t.z + w.against[2]);
+              if (sup && !skip.has(`${sup.x},${sup.y},${sup.z}`) && (!best || sup.height < best.height)) best = {...sup, for: k};
+            }
+          }
+          return best && {t: {x: best.x, y: best.y, z: best.z, name: SCAFFOLD, props: {}, p: {item: SCAFFOLD, check: [], ways: [best.w]}, pillar: true, for: best.for}, w: best.w};
+        };
+        next ??= pillarFor(false) || late || pillarFor(true);
+        if (next?.t.pillar && !count()[SCAFFOLD]) {
+          await restock(SCAFFOLD);
+          if (!count()[SCAFFOLD]) { waiting.add(SCAFFOLD); next = null; }
+        }
+        allPlaced = !open;
+        if (total - open !== lastDone) { lastDone = total - open; lastProgress = Date.now(); } // the crew's progress counts, not just this bot's
         job.t.total = total;
         job.t.done = total - open;
         job.progress = `placed ${total - open}/${total}${final ? ' (final check)' : ''}`;
@@ -596,6 +665,14 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
             }
           }
           const h = stateAt(t.x, t.y, t.z);
+          if (t.pillar) {
+            if (h?.name === SCAFFOLD) {
+              pillars.add(k);
+              if (plan.byKey.has(k)) tempFor.set(k, t.for);
+              lastProgress = Date.now();
+            } else skip.set(k, Date.now() + 30000);
+            continue;
+          }
           if (h?.name === t.name) placed.add(k);
           if (h && placing.matches(t, h)) lastProgress = Date.now();
           else skip.set(k, Date.now() + 30000); // try the others, then again (or dig it out: the repair)
@@ -609,7 +686,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, n
         }
       }
     } finally {
-      for (const list of [mv.exclusionAreasBreak, mv.exclusionAreasPlace]) {
+      for (const [list, veto] of [[mv.exclusionAreasBreak, vetoBreak], [mv.exclusionAreasPlace, vetoPlace]]) {
         const i = list.indexOf(veto);
         if (i >= 0) list.splice(i, 1);
       }
