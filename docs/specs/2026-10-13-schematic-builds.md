@@ -35,8 +35,9 @@ bows), wheat (targets' hay bales), fern, powder snow.
 | `schematic.js`: read .litematic, bill of materials, placement (rotation, mirror), build order | done |
 | `recipes.js`: gather/smelt/craft plan from a bill of materials | done |
 | `placing.js`: how to click for each block state; checked live by `tools/mcbots-placetest` (347/347) | done |
-| `build.js` `schematic` job: clear the site, place in order from material chests, repair, final check | sandbox test |
-| Container contents (filters) after the blocks | open |
+| `build.js` `schematic` job: clear the site, place in order from material chests, repair, final check | sandbox test running |
+| Container contents: chests right after placing, hoppers and droppers at the end | sandbox test running |
+| In-game owner orders (`owner.js`, spec 2026-10-12 part 1, first half) | done, not yet live-tested |
 | Material production: mining, chopping, smelting and crafting at scale into the project chest | open |
 | Bots on the main server: owner-only commands (`2026-10-12-in-game-bot-control.md` part 1) | open |
 | Mining and chopping areas in the main world, decided with the owner | open |
@@ -53,3 +54,21 @@ right-clicks; (4) a cell of the right block in a wrong state is dug and placed a
 all cells match, a final check of rail shapes and double chests, repairs, done. Material is taken from
 the chests in the given order, as much as the next open cells need; missing items are looked for again
 every 5 minutes.
+
+## What the first sandbox run taught (2026-10-13, three bots, local code)
+
+- The sorter floats: 1522 of 1770 cells had no neighbour to click. Supports: one dirt block against a solid
+  neighbour or a pillar from below, only in air cells; one temporary block inside a closed hopper loop
+  (30 hoppers); a deferred cell (an observer) is placed early when a comparator must stand on it, never dirt
+  under a comparator, rail, wire or torch (they pop off when it goes). Offline simulation: all 1770 cells
+  with 44 dirt blocks and 64 deferred cells placed early.
+- Layer by layer (lowest open layer and two above), or the crew builds a tower first and then searches
+  minutes for a way up. Climbing on dirt in the site's air cells is allowed.
+- Clearing: nearest cell with a free side first, drops left lying (50 blocks/min instead of 2-3).
+- Chests: a bot reads every chest it opens and shares that with the crew; at most two stacks of a kind.
+- A chest with contents is filled before anything goes on top (a solid block keeps it shut), over several
+  trips (27 shears are 27 slots).
+- Traps: a bot standing on a comparator gets no path (it takes the block out); a walled-in bot may dig
+  through plain build blocks; a refused activation used to end the whole process (fixed in guardDigs).
+- Night: a creeper killed a bot, it lost its inventory and respawned 3200 blocks away. On the main server
+  the crew needs a bed next to the site and light, and the material lost on death has to be gathered again.
