@@ -4908,3 +4908,76 @@ require('./crafting');
   assert.deepStrictEqual(billOfMaterials([b('zzz'), b('aaa'), b('zzz')]).unknown, ['zzz', 'aaa']);
   console.log('schematic: packed regions and bill of materials ok');
 })().catch((e) => { console.error(e); process.exitCode = 1; });
+
+// Material plans merge needs before rounding shared intermediates.
+{
+  const assert = require('node:assert/strict');
+  const {planMaterials: plan} = require('./recipes');
+  const gathered = (p) => Object.fromEntries(p.gather.map(({item, count}) => [item, count]));
+  const c = (item, count, crafts, ingredients, table = false) => ({item, count, crafts, ingredients, table});
+  const s = (item, count, from) => ({item, count, from, per: 1});
+  const emptyFuel = {item: 'coal', count: 0};
+
+  const torch = plan({torch: 8});
+  assert.deepStrictEqual(gathered(torch), {oak_log: 1, coal: 2});
+  assert.deepStrictEqual(torch.craft, [c('oak_planks', 2, 1, {oak_log: 1}),
+    c('stick', 2, 1, {oak_planks: 2}), c('torch', 8, 2, {coal: 2, stick: 2})]);
+  assert.deepStrictEqual(torch.smelt, []);
+  assert.deepStrictEqual(torch.fuel, emptyFuel);
+  assert.deepStrictEqual(torch.unknown, []);
+  assert.deepStrictEqual(torch.gather.map(({how}) => how), ['chop oak_log', 'mine coal_ore']);
+
+  for (const items of [{oak_stairs: 8, oak_planks: 5}, {oak_planks: 5, oak_stairs: 8}]) {
+    const p = plan(items);
+    assert.deepStrictEqual(gathered(p), {oak_log: 5});
+    assert.deepStrictEqual(p.craft, [c('oak_planks', 17, 5, {oak_log: 5}), c('oak_stairs', 8, 2, {oak_planks: 12}, true)]);
+  }
+  const glass = plan({glass: 12});
+  assert.deepStrictEqual(gathered(glass), {sand: 12, coal: 2});
+  assert.deepStrictEqual(glass.smelt, [s('glass', 12, 'sand')]);
+  assert.deepStrictEqual(glass.craft, []);
+  assert.deepStrictEqual(glass.fuel, {item: 'coal', count: 2});
+
+  const bricks = plan({stone_bricks: 8});
+  assert.deepStrictEqual(gathered(bricks), {cobblestone: 8, coal: 1});
+  assert.deepStrictEqual(bricks.smelt, [s('stone', 8, 'cobblestone')]);
+  assert.deepStrictEqual(bricks.craft, [c('stone_bricks', 8, 2, {stone: 8})]);
+  assert.deepStrictEqual(bricks.fuel, {item: 'coal', count: 1});
+
+  const iron = plan({iron_block: 1});
+  assert.deepStrictEqual(gathered(iron), {raw_iron: 9, coal: 2});
+  assert.deepStrictEqual(iron.smelt, [s('iron_ingot', 9, 'raw_iron')]);
+  assert.deepStrictEqual(iron.craft, [c('iron_block', 1, 1, {iron_ingot: 9}, true)]);
+  const chest = plan({chest: 2});
+  assert.deepStrictEqual(gathered(chest), {oak_log: 4});
+  assert.deepStrictEqual(chest.craft, [c('oak_planks', 16, 4, {oak_log: 4}), c('chest', 2, 2, {oak_planks: 16}, true)]);
+  assert.deepStrictEqual(plan({white_wool: 1}), {gather: [], smelt: [], craft: [], fuel: emptyFuel, unknown: ['white_wool']});
+
+  const stocked = plan({oak_stairs: 8, oak_planks: 5}, {have: {oak_planks: 5, oak_log: 1}});
+  assert.deepStrictEqual(gathered(stocked), {oak_log: 2});
+  assert.deepStrictEqual(stocked.craft, [c('oak_planks', 12, 3, {oak_log: 3}), c('oak_stairs', 8, 2, {oak_planks: 12}, true)]);
+  assert.deepStrictEqual(gathered(plan({glass: 12}, {have: {glass: 4, sand: 3, coal: 1}})), {sand: 5});
+  assert.deepStrictEqual(plan({white_wool: 1}, {have: {string: 4}}).craft, [c('white_wool', 1, 1, {string: 4})]);
+  const shared = plan({oak_stairs: 8, torch: 8});
+  assert.deepStrictEqual(gathered(shared), {oak_log: 4, coal: 2});
+  assert.strictEqual(shared.craft.filter(({item}) => item === 'oak_planks').length, 1);
+  assert.deepStrictEqual(shared.craft[0], c('oak_planks', 14, 4, {oak_log: 4}));
+
+  for (const items of [{iron_ingot: 9, iron_block: 1}, {iron_block: 1, iron_ingot: 9}]) {
+    const p = plan(items);
+    assert.deepStrictEqual(gathered(p), {raw_iron: 18, coal: 3});
+    assert.deepStrictEqual(p.smelt, [s('iron_ingot', 18, 'raw_iron')]);
+    assert.deepStrictEqual(p.craft, [c('iron_block', 1, 1, {iron_ingot: 9}, true)]);
+    assert.deepStrictEqual(p.unknown, []);
+  }
+  const smooth = plan({smooth_stone: 8});
+  assert.deepStrictEqual(gathered(smooth), {cobblestone: 8, coal: 2});
+  assert.deepStrictEqual(smooth.smelt, [s('stone', 8, 'cobblestone'), s('smooth_stone', 8, 'stone')]);
+  assert.deepStrictEqual(plan({spruce_log: 2}).gather, [{item: 'spruce_log', count: 2, how: 'chop spruce_log'}]);
+  // Mined deepslate drops cobbled_deepslate; stripped logs come from an axe, not a tree.
+  assert.deepStrictEqual(plan({deepslate: 2}).gather, [{item: 'cobbled_deepslate', count: 2, how: 'mine deepslate'}, {item: 'coal', count: 1, how: 'mine coal_ore'}]);
+  assert.deepStrictEqual(plan({stripped_oak_log: 1}).unknown, ['stripped_oak_log']);
+  assert.deepStrictEqual(plan({}), {gather: [], smelt: [], craft: [], fuel: emptyFuel, unknown: []});
+  assert.throws(() => plan({}, {version: 'not-a-version'}), /unsupported Minecraft version/);
+  console.log('recipes: material plans ok');
+}
