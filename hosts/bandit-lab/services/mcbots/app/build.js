@@ -554,6 +554,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
           r.emit?.('info', `the chest at ${c.x} ${c.y} ${c.z} did not open: trying the next one`);
           continue;
         }
+        let full = false;
         try {
           note(c, win);
           for (const it of win.containerItems().filter((i) => i.name === item)) {
@@ -563,28 +564,43 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
             try {
               await win.withdraw(it.type, it.metadata, k);
             } catch (e) {
-              if (/full/i.test(e.message)) break; // the inventory is full: build with what it has
-              throw e;
+              if (!/full/i.test(e.message)) throw e;
+              full = true; // build with what it has, without walking every other chest for nothing
+              break;
             }
           }
           note(c, win);
         } finally {
           win.close();
         }
+        if (full) return;
       }
     }
 
-    // Room in the inventory: first the container contents this trip does not need, then the rest. Shears
+    // Room in the inventory: first the container contents, then the rest. Shears
     // count as a tool, so a plain deposit kept them: three bots each held 32 (one a slot) for chests they
     // could not reach and had no slot left for blocks or dirt (sandbox 2026-10-13).
     const FILLS = new Set(plan.targets.flatMap((t) => (t.items || []).map((it) => it.name)));
     const freeSlots = () => 36 - bot.inventory.items().length - RESERVE_SLOTS;
-    async function makeRoom(keep = new Set()) {
-      const spare = new Set(bot.inventory.items().map((it) => it.name).filter((n) => FILLS.has(n) && !keep.has(n)));
+    // Into the first chest with room: the material chest filled up and took 18 of 96 shears (one a slot).
+    const fullUntil = new Map(); // chest key -> until: a deposit found it full or out of reach
+    async function makeRoom() {
+      const spare = new Set(bot.inventory.items().map((it) => it.name).filter((n) => FILLS.has(n)));
       for (const only of [...spare, null]) {
-        await deposit(r, job, chests[0], only).catch((e) => { guard(job); r.emit?.('info', `could not make room: ${e.message.slice(0, 80)}`); });
+        if (only === null && freeSlots() >= 8) break; // the build blocks it carries stay when that made room
+        for (const c of chests.filter((q) => (fullUntil.get(ckOf(q)) || 0) < Date.now()).slice(0, 8)) {
+          try {
+            await deposit(r, job, c, only);
+            break;
+          } catch (e) {
+            guard(job);
+            fullUntil.set(ckOf(c), Date.now() + 600000);
+            r.emit?.('info', `could not make room at ${c.x} ${c.y} ${c.z}: ${e.message.slice(0, 80)}`);
+          } finally {
+            forgetChestHere(c);
+          }
+        }
       }
-      forgetChestHere(chests[0]);
     }
 
     // Fill the inventory with what the next open cells take, from the material chests in order.
@@ -633,9 +649,10 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
       // Room first: 27 shears are 27 slots, and a bot full of build blocks carried 9 a trip.
       const stackOf = (item) => bot.registry.itemsByName[item]?.stackSize || 64;
       const slots = [...want].reduce((sum, [item, n]) => sum + Math.ceil(Math.max(0, n - (count()[item] || 0)) / stackOf(item)), 0);
-      if (freeSlots() < slots && chests.length) {
+      // All of them, the wanted ones too: 32 shears for a chest of 27 left no slot for the dirt.
+      if (freeSlots() < slots + 1 && chests.length) {
         job.t.doing = `making room to fill ${t.name} at ${k}`;
-        await makeRoom(new Set(want.keys()));
+        await makeRoom();
       }
       // Dirt first: the chest may stand high in the build, and without it the walk cannot climb there
       // (six chests 11 up "No path" for every bot). Then the contents, as many as fit beside the reserve.
