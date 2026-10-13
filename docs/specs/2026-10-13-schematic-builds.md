@@ -9,8 +9,8 @@ reach, craft it, store it in a project chest next to the site, and build the sch
 redstone included, without the owner's help apart from what bots cannot reach.
 
 First project: `SL_V01` "Multi Item Sorter System" (author ingrid), 14 x 19 x 40, 1775 blocks, almost
-all redstone. Placed unrotated at the owner's logout spot: origin -308 111 11 (overworld, to be
-confirmed in game). The file is a third-party download: it lives in the mcbots state volume
+all redstone. Placed unrotated at the owner's logout spot in the overworld (the coordinates stay out of
+this public repository). The file is a third-party download: it lives in the mcbots state volume
 (`schematics/`), never in this public repository.
 
 Owner's decisions (2026-10-13): the bots gather everything they can, the long way (filler items too);
