@@ -56,6 +56,9 @@ for (const bad of ['bot', 'bot100', 'Bot1', 'steve', 'bot1,x']) assert.throws(()
   assert.match(no({bots: ['bot1'], type: 'say', args: {text: 'hi'}}), /not allowed/);
   assert.match(no({bots: ['bot1'], type: 'rearm', args: {}}), /not allowed/);
   for (const type of ['withdraw', 'deposit', 'stock', 'shift']) assert.match(no({bots: ['bot1'], type, args: {x: 9, y: 2, z: 3}}), /supply chest/, type);
+  const building = {...pol, jobOf: (b) => (b === 'bot2' ? {type: 'schematic'} : {type: 'mine'})};
+  assert.match(A.agentJobRefusal({bots: ['bot1', 'bot2'], type: 'stop', args: {}}, building), /bot2 works on the owner's schematic project/);
+  assert.strictEqual(A.agentJobRefusal({bots: ['bot1'], type: 'stop', args: {}}, building), null, 'a bot on an ordinary job takes orders');
 }
 { // the problem solver's rules (agentauth.js solverRefusal / solverAction), deny by default
   const A = require('./agentauth');

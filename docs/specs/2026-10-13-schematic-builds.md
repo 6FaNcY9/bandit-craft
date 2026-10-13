@@ -38,9 +38,9 @@ bows), wheat (targets' hay bales), fern, powder snow.
 | `build.js` `schematic` job: clear the site, place in order from material chests, repair, final check | sandbox test running |
 | Container contents: chests right after placing, hoppers and droppers at the end | sandbox test running |
 | In-game owner orders (`owner.js`, spec 2026-10-12 part 1, first half) | done, not yet live-tested |
-| Material production: mining, chopping, smelting and crafting at scale into the project chest | open |
-| Bots on the main server: owner-only commands (`2026-10-12-in-game-bot-control.md` part 1) | open |
-| Mining and chopping areas in the main world, decided with the owner | open |
+| Material production (`produce` job): mining, chopping, smelting and crafting into the project chest | sandbox test passed (small schematic, from an empty chest) |
+| Bots on the main server: bot1-3 leave the sandbox, only the owner's in-game orders count, agent orders cannot replace a project job (spec 2026-10-12 step 3, ahead of step 2 for this build) | configured, not shipped |
+| Mining and chopping in the main world (owner 2026-10-13): natural blocks anywhere outside the two protected areas; forests are felled and replanted | decided |
 
 ## The build job
 
