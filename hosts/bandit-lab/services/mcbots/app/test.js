@@ -5400,15 +5400,15 @@ require('./crafting');
   const craft = nextChain({need: {hopper: 10}, stock: {iron_ingot: 20, chest: 10}, store});
   assert.deepStrictEqual(craft, {key: 'craft:hopper', label: 'craft 4 hopper', chain: [
     ['withdraw', {item: 'iron_ingot', count: 20, ...store}], ['withdraw', {item: 'chest', count: 4, ...store}],
-    ['craft', {item: 'hopper', count: 4}], ['deposit', {...s, only: 'hopper'}]]});
+    ['craft', {item: 'hopper', count: 4}], ['deposit', {...store, only: 'hopper'}]]});
   const smelt = nextChain({need: {hopper: 2}, stock: {raw_iron: 10, coal: 2}, store});
   assert.deepStrictEqual(smelt.chain, [['withdraw', {item: 'raw_iron', count: 10, ...store}], ['withdraw', {item: 'coal', count: 2, ...store}],
-    ['smelt', {item: 'raw_iron', count: 10}], ['deposit', {...s, only: 'iron_ingot'}]]);
+    ['smelt', {item: 'raw_iron', count: 10}], ['deposit', {...store, only: 'iron_ingot'}]]);
   assert.strictEqual(nextChain({need: {stone: 200}, stock: {cobblestone: 200, coal: 25}, store}).chain[2][1].count, 64, 'a smelt takes 64 at most');
   assert.strictEqual(nextChain({need: {stone: 200}, stock: {cobblestone: 200, coal: 2}, store}).chain[2][1].count, 16, 'no more than the fuel lasts');
   const gather = nextChain({need: {hopper: 2}, store});
   assert.match(gather.key, /^gather:/);
-  assert.deepStrictEqual(gather.chain[1], ['deposit', {...s, only: gather.key.slice(7)}]);
+  assert.deepStrictEqual(gather.chain[1], ['deposit', {...store, only: gather.key.slice(7)}]);
   assert.deepStrictEqual(nextChain({need: {oak_planks: 4}, store}).chain[0], ['mine', {block: 'oak_log', count: 1}], 'oak stays oak');
   assert.deepStrictEqual(nextChain({need: {hopper: 1}, stock: {iron_ingot: 5, chest: 1}, store, taken: new Set(['craft:hopper'])}), {idle: 'the other bots have the open steps'});
   assert.deepStrictEqual(nextChain({need: {}, store}), {idle: 'the project has all it needs'});
