@@ -326,4 +326,298 @@ function makeBuild({goNear, guard, sleep, goals, digAt, withdraw, runJob, gather
   };
 }
 
-module.exports = {validate, step, removeStep, materials, shortfall, formatShortfall, countHave, gatherPlan, GATHER, makeBuild, MAX_BLOCKS, PLANTS, RECORDS};
+
+// ---- Schematic builds (the owner's Litematica files, BOTS.md "Schematic builds"): any size, block
+// states and redstone, materials from chests. The world is the progress: a restart resumes where it is.
+const fs = require('node:fs');
+const path = require('node:path');
+const schematicLib = require('./schematic');
+const placing = require('./placing');
+
+const SCHEMATIC_RE = /^[\w.-]{1,64}\.litematic$/;
+const VEGETATION = /_(log|leaves|wood)$|^(vine|snow|sweet_berry_bush|bamboo|sugar_cane|cactus)$/; // cleared from the site like ground
+const RESERVE_SLOTS = 4; // inventory slots a restock leaves free (drops, a tool)
+
+// One parse per file and placement, shared by the bots of this process.
+const SCHEMATIC_PLANS = new Map();
+function schematicPlan(dir, {file, origin, rotation = 0, mirror = 'none'}) {
+  const k = JSON.stringify([file, origin, rotation, mirror]);
+  if (!SCHEMATIC_PLANS.has(k)) {
+    SCHEMATIC_PLANS.set(k, (async () => {
+      const parsed = await schematicLib.parseLitematic(await fs.promises.readFile(path.join(dir, file)));
+      const cells = schematicLib.placeSchematic(parsed, {origin, rotation, mirror});
+      const {order, deferred, unsupported} = schematicLib.buildOrder(cells);
+      const lo = {x: Infinity, y: Infinity, z: Infinity}, hi = {x: -Infinity, y: -Infinity, z: -Infinity};
+      for (const c of cells) for (const ax of ['x', 'y', 'z']) { lo[ax] = Math.min(lo[ax], c[ax]); hi[ax] = Math.max(hi[ax], c[ax]); }
+      const targets = order.map((t) => ({...t, p: placing.placement(t.name, t.props), late: deferred.has(keyOf(t))}));
+      return {targets, byKey: new Map(targets.map((t) => [keyOf(t), t])), cells: new Set(cells.map(keyOf)), unsupported, lo, hi};
+    })().catch((e) => {
+      SCHEMATIC_PLANS.delete(k);
+      throw e;
+    }));
+  }
+  return SCHEMATIC_PLANS.get(k);
+}
+
+// Turn to `look` and click `way` (placing.js) on the cell `t` while sneaking, so a chest or hopper clicked
+// is placed against instead of opened. mineflayer 4.39: look(force=true) never sends the turn, and look()
+// resolves on the yaw while the pitch follows at 0.15 rad per tick (tools/mcbots-placetest found both).
+async function clickFace(bot, t, w, sleep) {
+  const ref = bot.blockAt(t.offset(...w.against));
+  if (!ref) throw new Error('the block to place against is not loaded');
+  const pitch = w.look === 'up' ? Math.PI / 2 : w.look === 'down' ? -Math.PI / 2 : 0;
+  const dp = Math.abs(pitch - bot.entity.pitch);
+  await bot.look(w.look ? placing.YAW[w.look] ?? bot.entity.yaw : bot.entity.yaw, pitch);
+  await bot.waitForTicks(Math.ceil(dp / 0.15) + 2);
+  bot.setControlState('sneak', true);
+  try {
+    await sleep(150);
+    await bot._genericPlace(ref, new Vec3(...w.face), {delta: w.cursor ? new Vec3(...w.cursor) : undefined, forceLook: 'ignore'});
+    await sleep(150);
+  } finally {
+    bot.setControlState('sneak', false);
+  }
+}
+
+function makeSchematic({goNear, guard, sleep, goals, digAt, withdraw, deposit, natural, dir, waitMs = WAIT_MS}) {
+  // Near enough to click the cell, never standing in it or under it.
+  class GoalBeside extends goals.GoalNear {
+    constructor(t, range) {
+      super(t.x, t.y, t.z, range);
+      this.t = t;
+    }
+    isEnd(node) {
+      return super.isEnd(node) && !(node.x === this.t.x && node.z === this.t.z && (node.y === this.t.y || node.y === this.t.y - 1));
+    }
+  }
+  return async function schematic(r, job) {
+    const {bot} = r;
+    const plan = await schematicPlan(dir, job.args);
+    if (plan.unsupported.length) throw new Error(`cannot place ${plan.unsupported.length} blocks yet: ${[...new Set(plan.unsupported.map((u) => u.name))].join(', ')}`);
+    for (const t of plan.targets) if (insideAreas(r.protectedAreas, t.x, t.z)) throw new Error(`${t.x} ${t.z} is inside a protected area`);
+    const {lo, hi} = plan;
+    const chests = job.args.chests || [];
+    const dim = normDim(bot.game?.dimension);
+    const ckey = (p) => `${dim}:${p.x},${p.y},${p.z}`;
+    const v = (p) => new Vec3(p.x, p.y, p.z);
+    const stateAt = (x, y, z) => {
+      const b = bot.blockAt(new Vec3(x, y, z));
+      return b ? {name: b.name, props: b.getProperties()} : null;
+    };
+    const free = (name) => REPLACEABLE.has(name) || /water|lava/.test(name);
+    const placed = recordOf(dim, {blocks: plan.targets.map(keyOf)}); // ours: may be dug again to repair
+    const ours = (k, name) => placed.has(k) && plan.byKey.get(k)?.p.item === placing.itemOf(name);
+    const clearable = (k, name) => natural.test(name) || VEGETATION.test(name) || ours(k, name);
+    const veto = (blk) => (insideAreas([[lo.x, lo.z, hi.x, hi.z]], blk.position.x, blk.position.z) ? 100 : 0);
+    const mv = bot.pathfinder.movements;
+    const scaffold = mv.scafoldingBlocks;
+    const skip = new Map(); // key -> until
+    const tries = new Map(); // key -> repairs done
+    const lacking = new Map(); // item -> until: not in any chest, looked again after 5 min
+    const stuck = new Map(); // key -> what is in the way that the bot may not dig
+    const total = plan.targets.length;
+    let lastProgress = Date.now(), first = true, final = false;
+    const stalled = (what) => {
+      if (Date.now() - lastProgress > waitMs) throw new Error(`no progress for ${Math.round(waitMs / 1000)} s: ${what}`);
+    };
+    const count = () => {
+      const have = {};
+      for (const it of bot.inventory.items()) have[it.name] = (have[it.name] || 0) + it.count;
+      return have;
+    };
+
+    // Fill the inventory with what the next open cells take, from the material chests in order.
+    async function restock(want) {
+      const used = bot.inventory.items().length;
+      let slots = 36 - used - RESERVE_SLOTS;
+      if (slots < 2 && chests.length) {
+        await deposit(r, job, chests[0]);
+        slots = 36 - bot.inventory.items().length - RESERVE_SLOTS;
+      }
+      const need = new Map();
+      let stacks = 0;
+      for (const t of plan.targets) {
+        const h = stateAt(t.x, t.y, t.z);
+        if (!h || placing.matches(t, h) || (lacking.get(t.p.item) || 0) > Date.now()) continue;
+        const was = need.get(t.p.item) || 0, n = was + (t.p.again ? 2 : 1);
+        const stack = bot.registry.itemsByName[t.p.item]?.stackSize || 64;
+        const more = Math.ceil(n / stack) - Math.ceil(was / stack);
+        if (stacks + more > slots) break;
+        stacks += more;
+        need.set(t.p.item, n);
+      }
+      if (!need.has(want)) need.set(want, 1);
+      for (const [item, n] of need) {
+        for (const c of chests) {
+          const left = n - (count()[item] || 0);
+          if (left <= 0) break;
+          job.t.doing = `taking ${left} ${item} for the build`;
+          try {
+            await withdraw(r, job, item, left, c);
+          } catch (e) {
+            guard(job);
+            if (!/^no .+ in the chest/.test(e.message)) throw e;
+          }
+        }
+        if (!count()[item]) lacking.set(item, Date.now() + 300000);
+      }
+    }
+
+    try {
+      mv.exclusionAreasBreak.push(veto);
+      mv.exclusionAreasPlace.push(veto);
+      const wanted = new Set(plan.targets.map((t) => bot.registry.itemsByName[t.p.item]?.id));
+      mv.scafoldingBlocks = scaffold.filter((id) => !wanted.has(id)); // never pillar with the build's material
+      for (;;) {
+        guard(job);
+        const now = Date.now();
+        for (const [k, until] of skip) if (until < now) skip.delete(k);
+        // 1. The site, top down: ground, trees and wrong blocks of ours come out of cells that are air
+        // in the schematic or hold another block there. Anything else is the owner's: reported, never dug.
+        let clear = null;
+        stuck.clear();
+        for (let y = hi.y; y >= lo.y && !clear; y--) {
+          for (let z = lo.z; z <= hi.z && !clear; z++) {
+            for (let x = lo.x; x <= hi.x; x++) {
+              const k = `${x},${y},${z}`;
+              const h = stateAt(x, y, z);
+              if (!h || free(h.name) || skip.has(k)) continue;
+              const t = plan.byKey.get(k);
+              if (t ? h.name === t.name : plan.cells.has(k)) continue; // the right block (its state is the build's job), a piston head
+              if (!clearable(k, h.name)) { stuck.set(k, h.name); continue; }
+              clear = {x, y, z, name: h.name, k};
+              break;
+            }
+          }
+        }
+        if (clear) {
+          const k = ckey(clear);
+          if (r.world && !(await r.world.claim(r.name, k))) { skip.set(clear.k, now + 5000); continue; }
+          try {
+            job.t.doing = `clearing ${clear.name} at ${clear.x} ${clear.y} ${clear.z} from the build site`;
+            if (await digAt(r, job, v(clear), (n) => n === clear.name)) { placed.delete(clear.k); lastProgress = Date.now(); }
+            else skip.set(clear.k, Date.now() + 30000);
+          } catch (e) {
+            guard(job);
+            if (!/^unsafe: |could not reach|Digging aborted|needs a tool/.test(e.message)) throw e;
+            skip.set(clear.k, Date.now() + 30000);
+            stalled(`could not clear ${clear.name} at ${clear.x} ${clear.y} ${clear.z}: ${e.message.slice(0, 80)}`);
+          } finally {
+            r.world?.release(r.name, k);
+          }
+          continue;
+        }
+        // 2. The next cell to place: in build order, with something to click and the item at hand or in a
+        // chest. The deferred ones (power, observers, pistons) wait while an earlier cell is merely held.
+        let open = 0, held = 0, next = null, repair = null;
+        const waiting = new Set();
+        for (const t of plan.targets) {
+          const k = keyOf(t);
+          const h = stateAt(t.x, t.y, t.z);
+          if (h && placing.matches(t, h, {final})) continue;
+          open++;
+          if (!h || next || stuck.has(k)) continue;
+          if (skip.has(k)) { held++; continue; }
+          if (h.name === t.name) { // the right block in a wrong state (facing, rail shape): dig it, then place it again
+            if (!repair && (tries.get(k) || 0) < 3) repair = t;
+            continue;
+          }
+          if (!free(h.name)) continue;
+          if (t.late && held) continue;
+          if ((lacking.get(t.p.item) || 0) > Date.now()) { waiting.add(t.p.item); continue; }
+          const w = t.p.ways.find((w) => solid(stateAt(t.x + w.against[0], t.y + w.against[1], t.z + w.against[2])?.name));
+          if (w) next = {t, w};
+        }
+        job.t.total = total;
+        job.t.done = total - open;
+        job.progress = `placed ${total - open}/${total}${final ? ' (final check)' : ''}`;
+        if (!open) {
+          if (!final) { final = true; continue; } // all placed: check rail shapes and double chests once more
+          job.noop = first;
+          if (stuck.size) r.emit?.('info', `schematic done; ${stuck.size} cells in the way were left (not ours): ${[...stuck].slice(0, 3).map(([k, n]) => `${n} at ${k}`).join(', ')}`);
+          return;
+        }
+        first = false;
+        if (!next && repair) {
+          const k = keyOf(repair);
+          tries.set(k, (tries.get(k) || 0) + 1);
+          job.t.doing = `taking out ${repair.name} at ${k} to place it again`;
+          if (await digAt(r, job, v(repair)).catch((e) => { guard(job); if (!/could not reach|unsafe|aborted|needs a tool/.test(e.message)) throw e; return false; })) lastProgress = Date.now();
+          else skip.set(k, Date.now() + 30000);
+          continue;
+        }
+        if (!next) {
+          if (final && !held) {
+            const left = plan.targets.filter((t) => !placing.matches(t, stateAt(t.x, t.y, t.z) || {name: '?'}, {final: true}));
+            throw new Error(`${left.length} cells are still not as in the schematic, e.g. ${left.slice(0, 3).map((t) => `${t.name} ${JSON.stringify(t.props)} at ${keyOf(t)}`).join('; ')}`);
+          }
+          const why = waiting.size ? `waiting for material: ${[...waiting].join(', ')}` : stuck.size ? `in the way: ${[...stuck].slice(0, 3).map(([k, n]) => `${n} at ${k}`).join(', ')}` : `${open} cells left that this bot cannot place or reach`;
+          job.t.doing = why;
+          stalled(why);
+          await sleep(1000);
+          continue;
+        }
+        const {t, w} = next;
+        const k = keyOf(t);
+        if (!bot.inventory.items().some((i) => i.name === t.p.item)) {
+          await restock(t.p.item);
+          continue; // what is open may have changed during the walk
+        }
+        const ck = ckey(t);
+        if (r.world && !(await r.world.claim(r.name, ck))) {
+          r.conflict?.();
+          skip.set(k, now + 5000);
+          continue;
+        }
+        try {
+          await goNear(r, job, t.x, t.y, t.z, 3, {goal: new GoalBeside(t, 3), doing: `walking to place ${t.name} at ${k}`});
+          guard(job);
+          const item = bot.inventory.items().find((i) => i.name === t.p.item);
+          if (!item) continue;
+          await bot.equip(item, 'hand');
+          guard(job); // a Stop during the walk or the equip must not place anything
+          if (!free(stateAt(t.x, t.y, t.z)?.name ?? 'stone')) continue; // someone placed something meanwhile
+          job.t.doing = `placing ${t.name} at ${k}`;
+          await clickFace(bot, v(t), w, sleep);
+          if (t.p.again) {
+            for (let i = 0; i < 10 && stateAt(t.x, t.y, t.z)?.name !== t.name; i++) await sleep(100);
+            await clickFace(bot, v(t), t.p.again, sleep);
+          }
+          for (let i = 0; i < 10 && stateAt(t.x, t.y, t.z)?.name !== t.name; i++) await sleep(100);
+          if (t.p.cycle && stateAt(t.x, t.y, t.z)?.name === t.name) {
+            const {prop, values} = t.p.cycle;
+            const goal = values.indexOf(String(t.props[prop] ?? values[0]));
+            for (let i = 0; i < values.length; i++) {
+              const cur = values.indexOf(String(stateAt(t.x, t.y, t.z)?.props?.[prop]));
+              if (cur < 0 || cur === goal) break;
+              guard(job);
+              await bot.activateBlock(bot.blockAt(v(t)));
+              await sleep(250);
+            }
+          }
+          const h = stateAt(t.x, t.y, t.z);
+          if (h?.name === t.name) placed.add(k);
+          if (h && placing.matches(t, h)) lastProgress = Date.now();
+          else skip.set(k, Date.now() + 30000); // try the others, then again (or dig it out: the repair)
+        } catch (e) {
+          guard(job);
+          if (!/could not reach/.test(e.message)) throw e;
+          skip.set(k, Date.now() + 30000);
+          stalled(`could not reach ${k}`);
+        } finally {
+          r.world?.release(r.name, ck);
+        }
+      }
+    } finally {
+      for (const list of [mv.exclusionAreasBreak, mv.exclusionAreasPlace]) {
+        const i = list.indexOf(veto);
+        if (i >= 0) list.splice(i, 1);
+      }
+      mv.scafoldingBlocks = scaffold;
+      bot.setControlState('sneak', false);
+    }
+  };
+}
+
+module.exports = {validate, step, removeStep, materials, shortfall, formatShortfall, countHave, gatherPlan, GATHER, makeBuild, MAX_BLOCKS, PLANTS, RECORDS,
+  makeSchematic, schematicPlan, clickFace, SCHEMATIC_RE};

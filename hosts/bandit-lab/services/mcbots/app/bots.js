@@ -39,9 +39,9 @@ const NATURAL = /^(stone|deepslate|dirt|grass_block|coarse_dirt|rooted_dirt|podz
 const KEEP_RE = /^(stick|[a-z_]+_planks|coal|charcoal|torch|crafting_table|furnace)$/;
 const FOOD_BELOW = 14; // fetch food from the supply chest when hungry and carrying none
 const FOOD_RETRY_MS = 600000; // an empty chest is not worth a walk every minute
-const RESUMABLE = new Set(['mine', 'chop', 'shift', 'goto', 'deposit', 'follow', 'come', 'guard', 'build', 'excavate', 'shaft', 'level', 'seal', 'hunt', 'bed', 'homebed', 'treefarm', 'wheatfarm', 'tidy']);
+const RESUMABLE = new Set(['mine', 'chop', 'shift', 'goto', 'deposit', 'follow', 'come', 'guard', 'build', 'schematic', 'excavate', 'shaft', 'level', 'seal', 'hunt', 'bed', 'homebed', 'treefarm', 'wheatfarm', 'tidy']);
 // Long jobs that survive a restart (see keptOf, saved by server.js, reported by workers).
-const KEEP = new Set(['shift', 'guard', 'mine', 'chop', 'build', 'excavate', 'shaft', 'level', 'seal', 'hunt', 'homebed', 'treefarm', 'wheatfarm']); // a resumed build/excavate skips what is done
+const KEEP = new Set(['shift', 'guard', 'mine', 'chop', 'build', 'schematic', 'excavate', 'shaft', 'level', 'seal', 'hunt', 'homebed', 'treefarm', 'wheatfarm']); // a resumed build/excavate skips what is done
 const MAX_INTERRUPTIONS = 3; // deaths/disconnects of one job before it is given up
 const TOOL_RE = /_(pickaxe|axe|shovel|hoe|sword)$|^(shears|bow|crossbow|fishing_rod|shield|trident|flint_and_steel|elytra)$/;
 
@@ -181,6 +181,16 @@ const VALIDATE = {
     const plan = buildJob.validate(a);
     const o = plan.origin;
     return {origin: o, blocks: plan.blocks.map((b) => ({x: b.x - o.x, y: b.y - o.y, z: b.z - o.z, block: b.block})), remove: plan.remove};
+  },
+  // A Litematica file from STATE_DIR/schematics placed at `origin` (rotation and mirror as Litematica shows
+  // them), material taken from `chests` in this order. Protected areas are checked when the job runs.
+  schematic: (a) => {
+    if (!buildJob.SCHEMATIC_RE.test(a.file || '')) throw new Error('file must be the name of a .litematic file in the schematics folder');
+    if (![0, 90, 180, 270].includes(a.rotation ?? 0)) throw new Error('rotation must be 0, 90, 180 or 270');
+    if (!['none', 'left_right', 'front_back'].includes(a.mirror ?? 'none')) throw new Error('mirror must be none, left_right or front_back');
+    const chests = a.chests ?? [];
+    if (!Array.isArray(chests) || chests.length > 16) throw new Error('chests must be a list of at most 16 x,y,z');
+    return {file: a.file, origin: xyz(a.origin || {}), rotation: a.rotation ?? 0, mirror: a.mirror ?? 'none', chests: chests.map(xyz)};
   },
   // Kill (shear) `count` animals of one kind within `radius` of x,y,z and pick the drops up.
   hunt: (a) => {
@@ -1695,6 +1705,10 @@ const buildContext = (r) => {
   };
 };
 const build = buildJob.makeBuild({goNear, guard, sleep, goals, digAt, withdraw: buildWithdraw, runJob: buildRunJob, gatherContext: buildContext});
+const schematic = buildJob.makeSchematic({goNear, guard, sleep, goals, digAt, natural: NATURAL,
+  dir: require('node:path').join(process.env.STATE_DIR || '.', 'schematics'),
+  withdraw: (r, job, item, count, c) => JOBS.withdraw(r, child(job, {type: 'withdraw', args: {item, count, x: c.x, y: c.y, z: c.z}})),
+  deposit: (r, job, c) => JOBS.deposit(r, child(job, {type: 'deposit', args: {x: c.x, y: c.y, z: c.z}}))});
 
 const {grave} = gravesJob.makeGraves({goNear, guard, sleep, deposit: (r, job) => JOBS.deposit(r, child(job, {type: 'deposit', args: r.supplyChest}))});
 const {hunt, bed} = huntJob.makeHunt({goNear, guard, sleep, goals, waitCalm, crafting, at});
@@ -2115,6 +2129,7 @@ const JOBS = {
   },
 
   build: (r, job) => build(r, job),
+  schematic: (r, job) => schematic(r, job),
   // Dig out a box top-down (an underground room). Only natural ground goes: anything a player or a
   // bot placed (cobblestone walls, chests, torches, planks ...) stays, and so do protected areas.
   async excavate(r, job) {
