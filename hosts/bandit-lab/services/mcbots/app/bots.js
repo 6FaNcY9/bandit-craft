@@ -675,6 +675,7 @@ class BotRunner {
     this.emit('job', `${job.resume ? 'resumed' : 'started'}: ${jobLabel(job)}`);
     try {
       if (!this.online) throw new Error('bot is offline');
+      if (this.bot?.getEquipmentDestSlot && this.bot.inventory.items().some((i) => /_(helmet|chestplate|leggings|boots)$|^shield$/.test(i.name))) await wearArmour(this); // carried armour on before any job: a goto at night walked out bare (sandbox, 2026-10-20)
       if (job.resume) {
         const at = job.resume;
         job.resume = null;
