@@ -118,6 +118,12 @@ const SCENARIOS = [
       {kind: 'cells', x1: 3530, y1: 201, z1: 3030, x2: 3534, y2: 203, z2: 3034, specs: ['minecraft:glass'], min: 1, max: 1},
       {kind: 'cells', x1: 3532, y1: 201, z1: 3030, x2: 3532, y2: 202, z2: 3030, specs: ['minecraft:air', 'minecraft:snow'], min: 2}, // snow: the sandbox weather lays a layer in the gap
       {kind: 'cells', x1: 3528, y1: 201, z1: 3028, x2: 3536, y2: 206, z2: 3036, specs: ['minecraft:dirt', 'minecraft:cobblestone'], max: 0}]},
+  {name: '17-night-wall', timeoutS: 120, stopAfterS: 60,
+    // Midnight, unarmed, on the one smooth_stone layer it cannot dig: it walls itself in with carried cobblestone (42 deaths
+    // in a 2 h night soak before, 2026-10-20). Stopped after 60 s, before mobs matter; the box is checked, then cleared.
+    setup: ['time set midnight', 'give bot50 minecraft:cobblestone 16', fill(3520, 201, 3028, 3525, 201, 3032, 'stone'), START],
+    job: {type: 'mine', args: {block: 'stone', count: 8}},
+    success: [alive, {kind: 'cells', x1: 3509, y1: 201, z1: 3029, x2: 3511, y2: 203, z2: 3031, specs: ['minecraft:cobblestone'], min: 10}]},
 ];
 
 module.exports = {BOX, SCENARIOS, CLEAR, PLATFORM, BOT};

@@ -191,6 +191,8 @@ async function main() {
   const rows = [];
   const soakS = Number(process.env.SOAK_MIN || 0) * 60, t0 = Date.now(); // SOAK_MIN=120 repeats the list for 2 h; NIGHT=1 runs it at midnight
   if (process.env.NIGHT) BOT_SETUP.splice(BOT_SETUP.indexOf('time set noon'), 1, 'time set midnight');
+  // GEAR=1: iron kit and blocks like the real crew (an unarmed bot in the open sky lab is not what the crew meets at night)
+  if (process.env.GEAR) BOT_SETUP.push(...['iron_sword', 'shield', 'iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots'].map((i) => `give bot50 minecraft:${i} 1`), 'give bot50 minecraft:cobblestone 32');
   do for (const s of list) {
     if (soakS && Date.now() - t0 >= soakS * 1000) break;
     let row;
@@ -207,7 +209,7 @@ async function main() {
     console.log(`${row.pass ? 'PASS' : 'FAIL'} ${row.name} ${row.seconds}s ${JSON.stringify(row.metrics)}${row.pass ? '' : ` -> ${row.failed.join('; ')} err=${row.lastError || "-"} counts=${Object.values(row.cells || {}).join(",")}`}`);
   } while (soakS && Date.now() - t0 < soakS * 1000);
   if (soakS) {
-    const summary = {t: new Date().toISOString(), name: `soak${process.env.NIGHT ? '-night' : ''}`, filter: filter || 'all', ...soakSummary(rows, (Date.now() - t0) / 3600000)};
+    const summary = {t: new Date().toISOString(), name: `soak${process.env.NIGHT ? '-night' : ''}${process.env.GEAR ? '-gear' : ''}`, filter: filter || 'all', ...soakSummary(rows, (Date.now() - t0) / 3600000)};
     fs.appendFileSync(RESULTS, JSON.stringify(summary) + '\n');
     console.log(JSON.stringify(summary));
   }

@@ -739,7 +739,7 @@ class BotRunner {
       isDay: this.online ? b.time?.isDay ?? (Number.isFinite(b.time?.timeOfDay) && b.time.timeOfDay >= 0 && b.time.timeOfDay < 12000) : null,
       fit: this.online ? !!this.combat?.fit?.() : false, // the keeper sends only a fit bot to a spawner
       combat: this.combat.mode || null,
-      sheltered: !!this.shelterAt && !!b && isNight(b), // in its night shelter (nightShelter): agents leave it alone until morning
+      sheltered: (!!this.shelterAt || !!this.boxAt) && !!b && isNight(b), // in its night shelter (nightShelter): agents leave it alone until morning
       gettingFood: !!this.gettingFood, // hungry and fetching food (upkeep): agents leave it alone until it has some
       job: this.current && {label: label(this.current), progress: this.current.progress, type: this.current.type, done: this.current.t?.done || 0, total: this.current.t?.total || 0, runningS: Math.round((Date.now() - (this.current.startedAt || Date.now())) / 1000)},
       activity: this.activity(),
