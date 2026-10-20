@@ -693,7 +693,7 @@ assert.equal(deathCause('bot1', 'bot10 fell from a high place'), null);
     heldItem: {name: 'iron_sword'}, pathfinder: {setGoal: (g) => goals.push(g)}, registry: {foodsByName: {}, blocksByName: {}}, currentWindow: null,
     inventory: {items: () => [{name: 'iron_sword'}], slots: {}}, getEquipmentDestSlot: () => 5, equip: async () => {}, lookAt: async () => {}, setControlState() {}};
   const r = {bot, online: true, inventoryBusy: 0, name: 'bot50', world: {noteMob() {}}, log() {}, getSettings: () => ({defend: true, retreatHealth: 8, fightRange: 8, eatBelow: 15}),
-    boxAt: null, boxIn: async () => { calls.push('box'); r.boxAt = {done: true}; return true; }, unbox: async () => { calls.push('unbox'); r.boxAt = null; }};
+    boxAt: null, night: () => bot.time.timeOfDay >= 13000 && bot.time.timeOfDay < 23000, boxIn: async () => { calls.push('box'); r.boxAt = {done: true}; return true; }, unbox: async () => { calls.push('unbox'); r.boxAt = null; }};
   const c = new Combat(r);
   c.stop();
   c.duel = async () => calls.push('duel');
@@ -3859,6 +3859,13 @@ require('./crafting');
     h.r.boxAt = {feet: new Vec3(0, 91, 0), cells: [], done: true};
     await nightShelter(h.r, job);
     assert.strictEqual(h.placed.length, 10, 'a stale box is not a shelter');
+    // a zombie stands in one cell for the first try: it tries again instead of giving the box up
+    const z = mkBox(64);
+    const place = z.r.bot.placeBlock;
+    let blocked = true;
+    z.r.bot.placeBlock = async (ref, face) => { if (blocked && ref.position.plus(face).x === 1) { blocked = false; return; } return place(ref, face); };
+    await nightShelter(z.r, job);
+    assert.strictEqual(z.placed.length, 10, 'a cell blocked once is placed on the next try');
     const g = mkBox(9);
     await nightShelter(g.r, job);
     assert.strictEqual(g.placed.length, 0, 'nine blocks are not a box');

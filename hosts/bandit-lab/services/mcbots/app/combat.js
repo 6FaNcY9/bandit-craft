@@ -297,7 +297,7 @@ class Combat {
     // Boxed in (r.boxIn): only what reaches it is hit; the box comes down with the day or once the mobs are gone.
     if (this.mode === 'box') {
       if (!r.boxAt) return this.release();
-      if (!(bot.time?.timeOfDay >= NIGHT[0] && bot.time.timeOfDay < NIGHT[1])) {
+      if (!r.night()) {
         this.dueling = true;
         await r.unbox().finally(() => (this.dueling = false));
         return this.release();

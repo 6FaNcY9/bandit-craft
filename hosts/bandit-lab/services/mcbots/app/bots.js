@@ -341,6 +341,10 @@ class BotRunner {
     return boxIn(this);
   }
 
+  night() {
+    return isNight(this.bot);
+  }
+
   unbox() {
     return this.boxAt ? unbox(this) : Promise.resolve();
   }
@@ -933,8 +937,13 @@ async function buildBox(r, feet, cells, check) {
     const ref = [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].map(([x, y, z]) => bot.blockAt(p.offset(x, y, z))).find((b) => b?.boundingBox === 'block');
     const item = bot.inventory.items().find((i) => PILLAR_BLOCKS.includes(i.name));
     if (!ref || !item) throw new Error(`nothing to place ${p.x} ${p.y} ${p.z} against or with`);
-    await bot.equip(item, 'hand');
-    await bot.placeBlock(ref, p.minus(ref.position)).catch(() => {}); // may time out waiting for the update; check the world
+    // A mob in the cell or a late block update failed one try (sandbox night soak 2026-10-21): a few more, a tick apart.
+    for (let i = 0; i < 5 && bot.blockAt(p)?.boundingBox !== 'block'; i++) {
+      check();
+      await bot.equip(item, 'hand');
+      await bot.placeBlock(ref, p.minus(ref.position)).catch(() => {}); // may time out waiting for the update; check the world
+      if (bot.blockAt(p)?.boundingBox !== 'block') await (bot.waitForTicks?.(4) ?? sleep(200));
+    }
     if (bot.blockAt(p)?.boundingBox !== 'block') throw new Error(`the wall at ${p.x} ${p.y} ${p.z} did not stay`);
     r.boxAt.cells.push(p);
   }
