@@ -3803,6 +3803,26 @@ require('./crafting');
     assert.deepStrictEqual([...d.dug], [90], 'only the lid came out');
     assert.deepStrictEqual(d.placed, [], 'no new hole, no new lid');
     assert.strictEqual(d.r.shelterAt, null);
+    // Ground it cannot dig (the sandbox's one smooth_stone layer, 42 deaths in a 2 h night, 2026-10-20): it walls itself in
+    // with carried blocks and takes them back in the morning; with too few blocks it does nothing.
+    const mkBox = (count) => {
+      const walls = new Set(), placed = [], dug = [];
+      const k = (p) => `${p.x} ${p.y} ${p.z}`;
+      const bot = {time: {timeOfDay: 14000}, entity: {position: new Vec3(0.7, 91, 0.5)}, inventory: {items: () => [{name: 'cobblestone', count}]},
+        blockAt: (p) => (p.y <= 90 || walls.has(k(p)) ? {name: p.y <= 90 ? 'smooth_stone' : 'cobblestone', boundingBox: 'block', position: p, skyLight: 0} : {name: 'air', boundingBox: 'empty', position: p, skyLight: 15}),
+        dig: async (b) => { walls.delete(k(b.position)); dug.push(k(b.position)); }, equip: async () => {},
+        placeBlock: async (ref, face) => { const p = ref.position.plus(face); walls.add(k(p)); placed.push(k(p)); if (placed.length === 10) bot.time.timeOfDay = 1000; }};
+      return {r: {bot, protectedAreas: [], emit() {}, combat: {fit: () => false}}, walls, placed, dug};
+    };
+    const f = mkBox(64);
+    await nightShelter(f.r, job);
+    assert.strictEqual(f.placed.length, 10, 'four feet walls, four head walls, a roof corner and the roof');
+    assert.ok(f.placed.includes('0 93 0'), 'a roof over the head');
+    assert.strictEqual(f.r.bot.entity.position.x, 0.5, 'centred so no wall cell holds its own hitbox');
+    assert.deepStrictEqual([f.walls.size, f.dug[0], f.r.boxAt], [0, '0 93 0', null], 'all taken back in the morning, roof first');
+    const g = mkBox(9);
+    await nightShelter(g.r, job);
+    assert.strictEqual(g.placed.length, 0, 'nine blocks are not a box');
   }
   { // digAt rechecks the block after every walk and equip: a Stop or a swapped block means no dig
     const {digAt, Cancelled} = require('./bots');

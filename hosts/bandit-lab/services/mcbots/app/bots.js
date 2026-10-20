@@ -899,6 +899,18 @@ const isNight = (bot) => Number.isFinite(bot.time?.timeOfDay) && bot.time.timeOf
 // Builders shelter only while unfit (no weapon, under 2 armour pieces or hurt): bot2 built on through the night
 // without armour and died six times in six minutes at the iron farm (main server 2026-10-17); with gear they build on.
 const UNFIT_NIGHT_JOBS = new Set(['schematic', 'produce']);
+// Ground it cannot dig (one smooth_stone layer in the sandbox: an unarmed bot died 42 times in a 2 h night, 2026-10-20):
+// wall itself in with carried blocks, two high with a roof, and take them back in the morning. Feet walls, head walls,
+// a roof corner to place the roof against, the roof. null without enough blocks, a free cell or a floor under a wall.
+const BOX = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [1, 1, 0], [-1, 1, 0], [0, 1, 1], [0, 1, -1], [1, 2, 0], [0, 2, 0]];
+function boxCells(bot, feet) {
+  const solid = (p) => bot.blockAt(p)?.boundingBox === 'block';
+  if (!solid(feet.offset(0, -1, 0)) || !BOX.slice(0, 4).every(([x, , z]) => solid(feet.offset(x, 0, z)) || solid(feet.offset(x, -1, z)))) return null;
+  const cells = BOX.map(([x, y, z]) => feet.offset(x, y, z)).filter((p) => !solid(p));
+  const held = bot.inventory.items().filter((i) => PILLAR_BLOCKS.includes(i.name)).reduce((n, i) => n + (i.count ?? 1), 0);
+  if (held < cells.length || !cells.every((p) => bot.blockAt(p)?.boundingBox === 'empty' && !/water|lava/.test(bot.blockAt(p).name))) return null;
+  return cells;
+}
 async function nightShelter(r, job) {
   const {bot} = r;
   if (r.sheltered || !bot?.entity || !isNight(bot)) return;
@@ -925,19 +937,41 @@ async function nightShelter(r, job) {
   if (!r.combat && !NIGHT_JOBS.has(job.type)) return;
   const feet = bot.entity.position.floored();
   // Still in tonight's hole (a new job replaced the waiting one): wait on, do not dig out into the dark.
-  const back = !!r.shelterAt && feet.x === r.shelterAt.x && feet.z === r.shelterAt.z && feet.y === r.shelterAt.y - 2;
+  const back = (!!r.shelterAt && feet.x === r.shelterAt.x && feet.z === r.shelterAt.z && feet.y === r.shelterAt.y - 2) || !!r.boxAt?.feet.equals(feet);
   const at = (dy) => bot.blockAt(feet.offset(0, dy, 0));
+  let box = null;
   if (!back) {
     if ((bot.blockAt(feet.offset(0, 1, 0))?.skyLight ?? 0) < 8 || insideAreas(r.protectedAreas, feet.x, feet.z)) return;
     const walled = (dy) => [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([dx, dz]) => bot.blockAt(feet.offset(dx, dy, dz))?.boundingBox === 'block');
     // Nothing for a lid: dirt or grass on top gives one when dug (after a death the inventory is empty, and bot1
     // died three times in one night without a shelter, main server 2026-10-15).
     if (!bot.inventory.items().some((i) => PILLAR_BLOCKS.includes(i.name)) && !/^(dirt|grass_block|podzol)$/.test(at(-1)?.name || '')) return;
-    if (![-1, -2, -3].every((dy) => SHELTER_GROUND.test(at(dy)?.name || '') && walled(dy) && !unsafeDig(bot, feet.offset(0, dy, 0))) || at(-4)?.boundingBox !== 'block') return;
+    if (![-1, -2, -3].every((dy) => SHELTER_GROUND.test(at(dy)?.name || '') && walled(dy) && !unsafeDig(bot, feet.offset(0, dy, 0))) || at(-4)?.boundingBox !== 'block') {
+      box = boxCells(bot, feet);
+      if (!box) return;
+    }
   }
   r.sheltered = true; // combat: no hunting out of the hole
   try {
-    if (!back) {
+    if (box) {
+      r.emit('info', `night: walling in at ${feet.x} ${feet.y} ${feet.z} until morning (${box.length} blocks)`);
+      bot.clearControlStates?.();
+      bot.entity.position.x = feet.x + 0.5; // a wall cell must be clear of its own hitbox (as unwedge)
+      bot.entity.position.z = feet.z + 0.5;
+      r.boxAt = {feet, cells: []};
+      for (const p of box) {
+        guard(job);
+        job.t.doing = 'night: walling in';
+        const ref = [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].map(([x, y, z]) => bot.blockAt(p.offset(x, y, z))).find((b) => b?.boundingBox === 'block');
+        const item = bot.inventory.items().find((i) => PILLAR_BLOCKS.includes(i.name));
+        if (!ref || !item) throw new Error(`nothing to place ${p.x} ${p.y} ${p.z} against or with`);
+        await bot.equip(item, 'hand');
+        await bot.placeBlock(ref, p.minus(ref.position)).catch(() => {}); // may time out waiting for the update; check the world
+        if (bot.blockAt(p)?.boundingBox !== 'block') throw new Error(`the wall at ${p.x} ${p.y} ${p.z} did not stay`);
+        r.boxAt.cells.push(p);
+      }
+      r.boxAt.done = true;
+    } else if (!back) {
       r.emit('info', `night: sheltering in the ground at ${feet.x} ${feet.y - 3} ${feet.z} until morning`);
       for (const dy of [-1, -2, -3]) {
         job.t.doing = 'night: digging a shelter';
@@ -961,15 +995,28 @@ async function nightShelter(r, job) {
       job.t.doing = 'night: waiting in a shelter until morning';
       await sleep(5000);
     }
-    const cover = bot.blockAt(top);
-    if (cover && cover.boundingBox === 'block') await bot.dig(cover).catch(() => {}); // the walk out climbs from here
-    r.shelterAt = null;
+    if (r.boxAt) await unbox(r);
+    else {
+      const cover = bot.blockAt(top);
+      if (cover && cover.boundingBox === 'block') await bot.dig(cover).catch(() => {}); // the walk out climbs from here
+      r.shelterAt = null;
+    }
   } catch (e) {
+    if (r.boxAt && (!r.boxAt.done || !isNight(bot))) await unbox(r).catch(() => {}); // half a box is no shelter; a whole one waits for the next job
     guard(job);
     r.emit('info', `night shelter given up: ${e.message.slice(0, 80)}`);
   } finally {
     r.sheltered = false;
   }
+}
+
+// Morning: dig the box back (roof first), no scaffold left behind.
+async function unbox(r) {
+  for (const p of [...r.boxAt.cells].reverse()) {
+    const b = r.bot.blockAt(p);
+    if (b?.boundingBox === 'block' && PILLAR_BLOCKS.includes(b.name)) await r.bot.dig(b).catch(() => {});
+  }
+  r.boxAt = null;
 }
 
 // Another bot reported a hostile within 8 blocks of where we are headed:
