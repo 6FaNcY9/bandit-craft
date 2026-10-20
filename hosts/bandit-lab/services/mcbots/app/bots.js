@@ -933,11 +933,14 @@ async function nightShelter(r, job) {
   // Every job shelters only while unfit: with iron armour and swords the crew still sat in holes all night chopping and
   // mining (main server 2026-10-19); a fit bot works on and the numbers (odds.js) decide each fight. No combat: as before.
   if (!NIGHT_JOBS.has(job.type) && !UNFIT_NIGHT_JOBS.has(job.type)) return;
+  // Armour picked up (a grave, a chest, a give) went on only in rearm: an armoured bot counted as bare (sandbox, 2026-10-20).
+  if (bot.getEquipmentDestSlot) await wearArmour(r);
   if (r.combat?.fit?.()) return;
   if (!r.combat && !NIGHT_JOBS.has(job.type)) return;
   const feet = bot.entity.position.floored();
   // Still in tonight's hole (a new job replaced the waiting one): wait on, do not dig out into the dark.
-  const back = (!!r.shelterAt && feet.x === r.shelterAt.x && feet.z === r.shelterAt.z && feet.y === r.shelterAt.y - 2) || !!r.boxAt?.feet.equals(feet);
+  const back = (!!r.shelterAt && feet.x === r.shelterAt.x && feet.z === r.shelterAt.z && feet.y === r.shelterAt.y - 2) || (!!r.boxAt?.feet.equals(feet) && bot.blockAt(feet.offset(0, 2, 0))?.boundingBox === 'block');
+  if (r.boxAt && !back) r.boxAt = null; // its box is gone (cleared, or it left): no waiting in a box that is not there
   const at = (dy) => bot.blockAt(feet.offset(0, dy, 0));
   let box = null;
   if (!back) {

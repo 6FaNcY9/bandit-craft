@@ -3820,6 +3820,21 @@ require('./crafting');
     assert.ok(f.placed.includes('0 93 0'), 'a roof over the head');
     assert.strictEqual(f.r.bot.entity.position.x, 0.5, 'centred so no wall cell holds its own hitbox');
     assert.deepStrictEqual([f.walls.size, f.dug[0], f.r.boxAt], [0, '0 93 0', null], 'all taken back in the morning, roof first');
+    // armour it carries goes on before it decides it is unfit
+    const w = mkBox(64), worn = [];
+    w.r.bot.getEquipmentDestSlot = (slot) => slot;
+    w.r.bot.inventory.slots = {};
+    const items = w.r.bot.inventory.items;
+    w.r.bot.inventory.items = () => [...items(), {name: 'iron_helmet'}];
+    w.r.bot.equip = async (it, slot) => { if (slot !== 'hand') worn.push(`${it.name} ${slot}`); };
+    w.r.combat = {fit: () => worn.length > 0};
+    await nightShelter(w.r, job);
+    assert.deepStrictEqual([worn, w.placed.length], [['iron_helmet head'], 0], 'it puts the helmet on and works on');
+    // its box was cleared away (the scenario teardown): it builds a new one instead of waiting in thin air
+    const h = mkBox(64);
+    h.r.boxAt = {feet: new Vec3(0, 91, 0), cells: [], done: true};
+    await nightShelter(h.r, job);
+    assert.strictEqual(h.placed.length, 10, 'a stale box is not a shelter');
     const g = mkBox(9);
     await nightShelter(g.r, job);
     assert.strictEqual(g.placed.length, 0, 'nine blocks are not a box');
