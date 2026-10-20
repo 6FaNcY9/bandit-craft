@@ -682,6 +682,30 @@ assert.equal(deathCause('bot1', 'bot10 fell from a high place'), null);
   assert.deepStrictEqual(ate, [], 'not with one 5 blocks off');
 })();
 (async () => {
+  // A night army too big to fight (13 zombies killed an iron bot on the dark sky lab, sandbox 2026-10-20): it walls in
+  // where it stands instead of kiting, waits without a pathfinder goal, and takes the box down with the day.
+  const {Combat} = require('./combat');
+  const {Vec3} = require('vec3');
+  const entities = {};
+  for (let i = 0; i < 13; i++) entities[20 + i] = {id: 20 + i, type: 'hostile', name: 'zombie', position: new Vec3(6, 64, i - 6), height: 1.9};
+  const goals = [], calls = [];
+  const bot = {health: 20, food: 20, time: {timeOfDay: 15000}, entity: {position: new Vec3(0, 64, 0)}, entities, game: {dimension: 'overworld'}, findBlock: () => null,
+    heldItem: {name: 'iron_sword'}, pathfinder: {setGoal: (g) => goals.push(g)}, registry: {foodsByName: {}, blocksByName: {}}, currentWindow: null,
+    inventory: {items: () => [{name: 'iron_sword'}], slots: {}}, getEquipmentDestSlot: () => 5, equip: async () => {}, lookAt: async () => {}, setControlState() {}};
+  const r = {bot, online: true, inventoryBusy: 0, name: 'bot50', world: {noteMob() {}}, log() {}, getSettings: () => ({defend: true, retreatHealth: 8, fightRange: 8, eatBelow: 15}),
+    boxAt: null, boxIn: async () => { calls.push('box'); r.boxAt = {done: true}; return true; }, unbox: async () => { calls.push('unbox'); r.boxAt = null; }};
+  const c = new Combat(r);
+  c.stop();
+  c.duel = async () => calls.push('duel');
+  await c.tick();
+  assert.deepStrictEqual([calls, c.mode, c.busy, goals.filter(Boolean).length], [['box'], 'box', true, 0], 'outnumbered at night: walls in, no kiting');
+  await c.tick();
+  assert.deepStrictEqual(calls, ['box'], 'waits in the box');
+  bot.time.timeOfDay = 1000;
+  await c.tick();
+  assert.deepStrictEqual([calls, c.mode, r.boxAt], [['box', 'unbox'], null, null], 'morning: the box comes down');
+})();
+(async () => {
   // Rotten flesh only when starving or nearly dead and nothing better is left (bot3, food 0, health 7, 2026-10-16).
   const {Combat} = require('./combat');
   const {Vec3} = require('vec3');

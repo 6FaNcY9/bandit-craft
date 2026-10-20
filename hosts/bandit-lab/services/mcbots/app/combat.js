@@ -46,7 +46,7 @@ const EAT_CLEAR = 8; // eating takes 1.6 s; a zombie covers about 4 blocks in th
 // A mode that has not resolved by then ends, and its mob is left alone for IGNORE_MS (it still gets hit
 // at arm's length): a mob behind a wall kept bot1 hunting and bot3 retreating for hours while their
 // jobs waited for calm (lab, 2026-10-13).
-const MODE_MAX_MS = {hunt: 20000, retreat: 30000, creeper: 15000, air: 20000};
+const MODE_MAX_MS = {hunt: 20000, retreat: 30000, creeper: 15000, air: 20000, box: 600000};
 // Air under water runs 20 -> 0 in 15 s, then it hurts. At AIR_LOW the bot drops everything and surfaces.
 const AIR_LOW = 12;
 const IGNORE_MS = 120000;
@@ -294,7 +294,30 @@ class Combat {
     // Hurt: it kites what comes close (backwards, striking from STRIKE_REACH; a zombie reaches 1.5). Running off turned
     // its back on them: bot1 and bot2 died some 20 times in one night "retreating to heal", 5 to 10 zombie hits each
     // (main server 2026-10-17). From archers alone it still walks off, out of their range.
+    // Boxed in (r.boxIn): only what reaches it is hit; the box comes down with the day or once the mobs are gone.
+    if (this.mode === 'box') {
+      if (!r.boxAt) return this.release();
+      if (!(bot.time?.timeOfDay >= NIGHT[0] && bot.time.timeOfDay < NIGHT[1])) {
+        this.dueling = true;
+        await r.unbox().finally(() => (this.dueling = false));
+        return this.release();
+      }
+      if (close && closeDist <= FIGHT_RANGE) return this.fight(close);
+      if (!r.inventoryBusy && !bot.currentWindow) await this.eat();
+      return;
+    }
     if (near && (bot.health < s.retreatHealth || !forecast.fight) && dist <= 16 && !r.sheltered) {
+      // Too many to fight or run from at night: wall in where it stands, if it carries the blocks.
+      if (!forecast.fight && r.boxIn && !r.boxAt) {
+        this.dueling = true; // no tick while the walls go up
+        const boxed = await r.boxIn().finally(() => (this.dueling = false));
+        if (boxed) {
+          Object.assign(this, {mode: 'box', target: near, since: Date.now(), busy: true}); // no takeover: no goal to walk to
+          this.epoch++;
+          bot.pathfinder.setGoal(null);
+          return;
+        }
+      }
       const melee = threats.find((e) => !RANGED.test(e.name) && mobLocation(e).position.distanceTo(me) < 8);
       return melee ? this.duel(melee, {all: true}) : this.takeover('retreat', near, 20);
     }

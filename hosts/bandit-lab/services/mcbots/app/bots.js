@@ -336,6 +336,15 @@ class BotRunner {
   }
 
   // Scaffold the bot could not dig down before it lost the world (death, dimension change, disconnect): say where it stands.
+  // combat.js cannot require bots.js (it is required by it): the night box goes through the runner.
+  boxIn() {
+    return boxIn(this);
+  }
+
+  unbox() {
+    return this.boxAt ? unbox(this) : Promise.resolve();
+  }
+
   reportScaffold() {
     const left = pillars.take(this.pillars);
     if (left.length) this.emit('info', `scaffold left standing: ${left.length} blocks: ${left.slice(0, 20).map((c) => `${c.x} ${c.y} ${c.z} ${c.name}`).join(', ')}`);
@@ -912,6 +921,44 @@ function boxCells(bot, feet) {
   if (held < cells.length || !cells.every((p) => bot.blockAt(p)?.boundingBox === 'empty' && !/water|lava/.test(bot.blockAt(p).name))) return null;
   return cells;
 }
+// Wall the bot in at feet with the cells boxCells gave; r.boxAt keeps what stands for unbox. check() throws to stop.
+async function buildBox(r, feet, cells, check) {
+  const {bot} = r;
+  bot.clearControlStates?.();
+  bot.entity.position.x = feet.x + 0.5; // a wall cell must be clear of its own hitbox (as unwedge)
+  bot.entity.position.z = feet.z + 0.5;
+  r.boxAt = {feet, cells: []};
+  for (const p of cells) {
+    check();
+    const ref = [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].map(([x, y, z]) => bot.blockAt(p.offset(x, y, z))).find((b) => b?.boundingBox === 'block');
+    const item = bot.inventory.items().find((i) => PILLAR_BLOCKS.includes(i.name));
+    if (!ref || !item) throw new Error(`nothing to place ${p.x} ${p.y} ${p.z} against or with`);
+    await bot.equip(item, 'hand');
+    await bot.placeBlock(ref, p.minus(ref.position)).catch(() => {}); // may time out waiting for the update; check the world
+    if (bot.blockAt(p)?.boundingBox !== 'block') throw new Error(`the wall at ${p.x} ${p.y} ${p.z} did not stay`);
+    r.boxAt.cells.push(p);
+  }
+  r.boxAt.done = true;
+}
+
+// Combat's reflex when a night mob army is too many to fight (13 zombies on the dark sky lab killed an iron bot,
+// sandbox 2026-10-20): wall in where it stands. true when the box stands; a half box is taken back.
+async function boxIn(r) {
+  const {bot} = r;
+  if (r.boxAt || r.sheltered || !bot?.entity || !isNight(bot)) return false;
+  const feet = bot.entity.position.floored();
+  const cells = boxCells(bot, feet);
+  if (!cells || insideAreas(r.protectedAreas, feet.x, feet.z)) return false;
+  r.emit('info', `night: outnumbered, walling in at ${feet.x} ${feet.y} ${feet.z} (${cells.length} blocks)`);
+  try {
+    await buildBox(r, feet, cells, () => {});
+    return true;
+  } catch (e) {
+    await unbox(r).catch(() => {});
+    r.emit('info', `walling in given up: ${e.message.slice(0, 80)}`);
+    return false;
+  }
+}
 async function nightShelter(r, job) {
   const {bot} = r;
   if (r.sheltered || !bot?.entity || !isNight(bot)) return;
@@ -959,22 +1006,8 @@ async function nightShelter(r, job) {
   try {
     if (box) {
       r.emit('info', `night: walling in at ${feet.x} ${feet.y} ${feet.z} until morning (${box.length} blocks)`);
-      bot.clearControlStates?.();
-      bot.entity.position.x = feet.x + 0.5; // a wall cell must be clear of its own hitbox (as unwedge)
-      bot.entity.position.z = feet.z + 0.5;
-      r.boxAt = {feet, cells: []};
-      for (const p of box) {
-        guard(job);
-        job.t.doing = 'night: walling in';
-        const ref = [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].map(([x, y, z]) => bot.blockAt(p.offset(x, y, z))).find((b) => b?.boundingBox === 'block');
-        const item = bot.inventory.items().find((i) => PILLAR_BLOCKS.includes(i.name));
-        if (!ref || !item) throw new Error(`nothing to place ${p.x} ${p.y} ${p.z} against or with`);
-        await bot.equip(item, 'hand');
-        await bot.placeBlock(ref, p.minus(ref.position)).catch(() => {}); // may time out waiting for the update; check the world
-        if (bot.blockAt(p)?.boundingBox !== 'block') throw new Error(`the wall at ${p.x} ${p.y} ${p.z} did not stay`);
-        r.boxAt.cells.push(p);
-      }
-      r.boxAt.done = true;
+      job.t.doing = 'night: walling in';
+      await buildBox(r, feet, box, () => guard(job));
     } else if (!back) {
       r.emit('info', `night: sheltering in the ground at ${feet.x} ${feet.y - 3} ${feet.z} until morning`);
       for (const dy of [-1, -2, -3]) {
