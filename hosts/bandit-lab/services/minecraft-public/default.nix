@@ -37,14 +37,14 @@
     enable-rcon = false; # the console is the systemd socket (/run/minecraft/paper.stdin), root in the container only
     enable-status = true;
     enforce-secure-profile = true; # Mojang chat reporting works
-    enforce-whitelist = true;
+    enforce-whitelist = false;
     gamemode = "survival";
     level-name = "world";
     max-players = 20;
     # A radius: the world border cannot grow past it in any dimension, whatever `worldborder set` says.
     # The visible border itself is set once from the console (PUBLIC.md).
     max-world-size = 5000;
-    motd = "bandit public (testers)";
+    motd = "bandit public";
     online-mode = false; # authentication happens at Velocity, which is online-mode = true
     pause-when-empty-seconds = -1; # an empty server must keep ticking, or Chunky's pre-generation stalls
     prevent-proxy-connections = false;
@@ -53,7 +53,7 @@
     simulation-distance = 4;
     spawn-protection = 0;
     view-distance = 6;
-    white-list = true; # phase 1 and 2; names are added from the console (PUBLIC.md), no whitelist.json comes from Nix
+    white-list = false; # phase 3 (open); phases 1 and 2 ran with the whitelist on, names added from the console (PUBLIC.md)
   };
 
   # The private proxy's keys, minus its sandbox backend and forced host.

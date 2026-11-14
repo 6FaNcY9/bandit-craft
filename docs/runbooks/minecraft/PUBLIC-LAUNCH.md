@@ -7,8 +7,9 @@ before use; the name and the domain are the owner's decision and still open.
 ## When to post what
 
 The agreed sequence: no advertising while the whitelist is on (phases 1 and 2). Before opening, the
-Discord and the site go up. At opening, the server lists and the server subreddits. Afterwards clips of
-real raids and bases, a monthly community goal and the open cost report.
+Discord and the site go up. At opening (the whitelist-off commit, `PUBLIC.md` "Opening"), the server
+lists and the server subreddits. Afterwards clips of real raids and bases, a monthly community goal and
+the open cost report.
 
 Do not post before all of these hold:
 

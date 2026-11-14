@@ -359,10 +359,11 @@ if asked, otherwise the 30-day cleanup above removes them.
 ## Opening (phase 3, without the store)
 
 The whitelist is a server property that Nix rewrites on every start, so `mcp whitelist off` lasts until
-the next restart only. Opening for good is a change to `white-list` and `enforce-whitelist` in
-`minecraft-public/default.nix`, shipped like any other. Before it: the launch texts' conditions
-(`PUBLIC-LAUNCH.md`, "When to post what") hold, the legal pages are reachable from the listing, and the
-report address is read.
+the next restart only. Opening for good is the commit that sets `white-list` and `enforce-whitelist` to
+`false` in `minecraft-public/default.nix` (and drops "(testers)" from the MOTD), shipped together with
+bandit-nix's relaxed `ci/lab-mc-public.nix` assert; Paper restarts and disconnects everyone. Before it:
+the launch texts' conditions (`PUBLIC-LAUNCH.md`, "When to post what") hold, the legal pages are reachable
+from the listing, and the report address is read.
 
 ## Turn it off
 
