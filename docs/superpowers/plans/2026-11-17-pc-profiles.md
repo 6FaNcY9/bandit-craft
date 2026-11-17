@@ -20,7 +20,9 @@
 - CSP stays unchanged; the page keeps exactly one inline `<script>`, `textContent` only, no `innerHTML`, no `http(s)://`.
 - Status reads of control files go through `Assert-NoReparse` and `Read-BoundedText`.
 - The `/slots` call text `/slots' -TimeoutSec 2 -MaximumRedirection 0` stays byte-identical (test-agent.ps1 asserts it).
-- German UI copy; the page is UTF-8, so new copy may use umlauts ("Profil", "Eigene Werte", "Cluster läuft", "Andy pausiert", "Feineinstellung"); existing labels stay as they are.
+- `agent.ps1`, `ui.html`, `diag.ps1`, `test-agent.ps1` stay pure ASCII (today 0 non-ASCII bytes each): `test-install-agent.ps1:41` reads the source with `Get-Content -Raw` (ANSI in PS 5.1) and compares it with the UTF-8 decoded payload, so one umlaut makes the payload "stale" and stops the rollout. Umlauts in the page script as JS escapes (`'Cluster läuft'`; the DOM still shows "läuft"); BOMs in tests as `[char]0xFEFF` or byte arrays. Check: `LC_ALL=C grep -c -P '[^\x00-\x7F]' <file>` gives 0.
+- German UI copy: "Profil", "Eigene Werte", "Cluster läuft", "Andy pausiert", "Feineinstellung"; existing labels stay.
+- `diag.ps1:24` dot-sources a fixed function list for `diag andy`; it must gain `Get-Presets` and `Get-PresetName`, and its payload is regenerated too.
 - albert stays quiet: nothing in this change sets a profile on a PC; the owner clicks it after install (slayer Voll, albert Leise).
 
 ## Review Focus
@@ -55,6 +57,7 @@ The real tests need Windows PowerShell 5.1 (P/Invoke in `Read-BoundedText`) and 
   - Order: `((Get-AndyAction ('{"preset":"voll"}' | ConvertFrom-Json) 'owner').writes.target -join ',') -ceq 'batch-share.txt,gpu-profile.json,pause.flag'`.
   - In the temp-folder block after `:121`, named `'PASS: presets write the control files in order'`: start with `pause.flag`, share `20`, profile `{"packetMinutes":5,"quietFan":40,"maxTemp":80,"resumeTemp":60}`; `Write-Change (Get-AndyAction voll) $temp` → share `100`, no profile file, no flag; normal → share `50`, no profile, no flag; leise → share `50`, profile parses to 15/30/75/50, no flag; aus → flag exists, share still `50`, profile still maxTemp 75; no `*.tmp` left.
   - Old actions through `Write-Change`: `{"share":70}` → share `70` (single-action path).
+  - Dispatcher (after `test-agent.ps1:210`, where `Invoke-AgentRequest` runs with a mocked `Write-Control` that today asserts `pause.flag`): make the mock collect targets; a POST body `{"preset":"leise"}` gives audit action `preset:leise` and the targets `batch-share.txt,gpu-profile.json,pause.flag` in that order; the existing `{"pause":...}` case still passes.
 
 - [ ] **Step 2: Run the harness, expect FAIL** (`Unknown Andy action` / `Write-Change` not found).
 
@@ -73,18 +76,20 @@ The real tests need Windows PowerShell 5.1 (P/Invoke in `Read-BoundedText`) and 
 
 **Interfaces:**
 - Consumes: `Get-Presets` (Task 1).
-- Produces: `Get-PresetName([string]$Control = 'C:\bandit-ai\control')` → `@{ preset = 'aus'|'voll'|'normal'|'leise'|'custom'; share = [int]; heat = $null | <object with the four numbers> | 'invalid' }`. Share: text with a leading U+FEFF and surrounding whitespace removed, `^\d{1,3}$` and `<= 100`, else 50. Heat: no file → `$null`; unparsable or not exactly the four numeric fields → `'invalid'`. Name: flag present → `aus`; else the first table entry whose share equals and whose heat equals (both `$null`, or all four numbers equal as `[double]`); else `custom`.
-- Produces: `Get-AndyStatus([string]$Control = 'C:\bandit-ai\control')` → today's keys plus `preset`, `share`, `heat`, `cluster` (`[bool]`); `slots = @{ skipped = $true }` when paused or `cluster`, and `/slots` is not called then. `pause.flag` is read from `$Control`. Cluster = any `Get-CimInstance Win32_Process -Filter "Name='ggml-rpc-server.exe'" -OperationTimeoutSec 2` row whose `ExecutablePath` starts with `C:\bandit-ai\llama\` (OrdinalIgnoreCase).
+- Produces: `Get-PresetName([string]$Control = 'C:\bandit-ai\control')` → `@{ preset = 'aus'|'voll'|'normal'|'leise'|'custom'; share = [int]; heat = $null | <object with the four numbers> | 'invalid' }`. Share: `Test-Path` first (missing → 50); first line only (as `watch.ps1:84`), a leading U+FEFF and surrounding whitespace removed, `^\d{1,3}$` and `<= 100`, else 50. Heat: `Test-Path` first (missing → `$null`); text with a leading U+FEFF removed (the watcher's `Get-Content -Raw` drops it, `Read-BoundedText` keeps it); a read error, a JSON error, or not exactly the four fields each of type int/long/double/decimal (not bool; checked inline, `Test-Number` is not in the worker) → `'invalid'`. Name: flag present → `aus`; else the first table entry whose share equals and whose heat equals (both `$null`, or all four numbers equal as `[double]`); else `custom`.
+- Produces: `Get-AndyStatus([string]$Control = 'C:\bandit-ai\control')` → today's keys plus `preset`, `share`, `heat`, `cluster` (`[bool]`); `slots = @{ skipped = $true }` when paused or `cluster`, and `/slots` is not called then. `pause.flag` is read from `$Control`. Cluster = any `Get-CimInstance Win32_Process -Filter "Name='ggml-rpc-server.exe'" -OperationTimeoutSec 2` row with `$_.ExecutablePath -and $_.ExecutablePath.StartsWith('C:\bandit-ai\llama\', [StringComparison]::OrdinalIgnoreCase)` (the same guard as `agent.ps1:250`).
+- Produces: `diag.ps1:24` function list gains `Get-Presets` and `Get-PresetName`.
 - Produces: `Get-ProbeFunctions($Ast, [string]$Part)` → the joined function text for `Assert-NoReparse`, `Read-BoundedText`, `Invoke-Program`, `Get-${Part}Status`, plus `Get-Presets` and `Get-PresetName` when `$Part -eq 'Andy'`. Start-Agent uses it instead of its inline loop.
 
 - [ ] **Step 1: Write the failing tests** in `test-agent.ps1`
-  - `'PASS: active profile from hand-edited control files'` (temp folder): empty → `normal`/50/`$null`; share `100` → `voll`; share `"100`r`n"` → `voll`; share with BOM bytes `EF BB BF` + `100` → `voll`; share `abc` → `normal` (50); share `20` → `custom`; quiet profile file + share 50 → `leise`; quiet file + share 100 → `custom`; profile `{bad` → `custom` with heat `'invalid'`, no throw; profile 15/30/75/60 → `custom`; profile with a fifth field → `custom`; flag + quiet file → `aus` with share 50 and heat maxTemp 75.
-  - Rewrite the slots test at `:232-238`: mock `function Get-CimInstance { param($ClassName, $Filter, $OperationTimeoutSec) @($script:cim[$Filter]) }` and count `Invoke-RestMethod` calls; call `Get-AndyStatus $temp` with an empty temp control folder → slots JSON array as today (`'"slots":\[\{"id":0'`), one call; with `pause.flag` in it → `slots.skipped`, no call, `preset` `aus`; no flag and a row `[pscustomobject]@{ ExecutablePath = 'C:\bandit-ai\llama\ggml-rpc-server.exe' }` under `"Name='ggml-rpc-server.exe'"` → `cluster` true, `slots.skipped`, no call; the same row with `C:\temp\ggml-rpc-server.exe` → `cluster` false. Remove both mocks afterwards.
-  - `'PASS: the Andy probe worker has every function it calls'`: build `(Get-ProbeFunctions $ast 'Andy') + "`nConvertTo-Json -Compress -InputObject (Get-PresetName '<temp with quiet file, share 50>')"`, run it with `powershell.exe -NoProfile -NonInteractive -EncodedCommand` (UTF-16LE base64), assert the output parses with `preset` `leise`.
+  - `'PASS: active profile from hand-edited control files'` (temp folder): empty → `normal`/50/`$null`; share `100` → `voll`; share `"100`r`n"` → `voll`; share `"100`r`n7"` → `voll` (first line only); share with BOM bytes `EF BB BF` + `100` → `voll`; quiet profile written with BOM bytes `EF BB BF` + JSON, share 50 → `leise`; profile `{"packetMinutes":true,"quietFan":30,"maxTemp":75,"resumeTemp":50}` → `custom` with heat `'invalid'`; share `abc` → `normal` (50); share `20` → `custom`; quiet profile file + share 50 → `leise`; quiet file + share 100 → `custom`; profile `{bad` → `custom` with heat `'invalid'`, no throw; profile 15/30/75/60 → `custom`; profile with a fifth field → `custom`; flag + quiet file → `aus` with share 50 and heat maxTemp 75.
+  - Rewrite the slots test at `:232-238`: mock `function Get-CimInstance { param($ClassName, $Filter, $OperationTimeoutSec) $script:cim[$Filter] }` (no `@()`: it would add a `$null` row) and count `Invoke-RestMethod` calls; call `Get-AndyStatus $temp` with an empty temp control folder → slots JSON array as today (`'"slots":\[\{"id":0'`), one call; with `pause.flag` in it → `slots.skipped`, no call, `preset` `aus`; no flag and a row `[pscustomobject]@{ ExecutablePath = 'C:\bandit-ai\llama\ggml-rpc-server.exe' }` under `"Name='ggml-rpc-server.exe'"` → `cluster` true, `slots.skipped`, no call; the same row with `C:\temp\ggml-rpc-server.exe` → `cluster` false. Remove both mocks afterwards.
+  - `'PASS: the Andy probe worker has every function it calls'`: build `(Get-ProbeFunctions $ast 'Andy') + "`nConvertTo-Json -Compress -InputObject (Get-PresetName '<temp with quiet file, share 50>')"`, run it with `& powershell.exe -NoProfile -NonInteractive -EncodedCommand` (UTF-16LE base64; not `Invoke-Program`, which earlier tests mock), assert the output parses with `preset` `leise`.
+  - `'PASS: diag andy has the preset helpers'`: `$diagText -match "'Get-Presets'" -and $diagText -match "'Get-PresetName'"` (`$diagText` = `diag.ps1` read as text).
 
 - [ ] **Step 2: Run the harness, expect FAIL** (functions missing). The worker test runs only on Windows.
 
-- [ ] **Step 3: Implement** `Get-PresetName`, the `Get-AndyStatus` changes, `Get-ProbeFunctions`, and use it in Start-Agent.
+- [ ] **Step 3: Implement** `Get-PresetName`, the `Get-AndyStatus` changes, `Get-ProbeFunctions`, use it in Start-Agent, and add `Get-Presets`, `Get-PresetName` to the list in `diag.ps1:24`.
 
 - [ ] **Step 4: Run the harness, expect PASS** (all but the worker test); parse-check both files.
 
@@ -99,11 +104,14 @@ The real tests need Windows PowerShell 5.1 (P/Invoke in `Read-BoundedText`) and 
 **Interfaces:**
 - Consumes: `andy.preset`, `andy.share`, `andy.heat`, `andy.cluster`, `andy.paused`, `andy.slots.skipped` (Task 2); POST `{"preset":"<name>"}` (Task 1).
 
-- [ ] **Step 1: Write the failing page asserts:** `$ui -match '<meta name="color-scheme" content="dark">'`; for each name `$ui -match "preset: '$name'"`; `$ui -notmatch 'Leises Albert-Profil|Standardprofil|Fortsetzen'`; the existing single-script/textContent/no-URL asserts stay.
+- [ ] **Step 1: Write the failing page asserts:** `$ui -match '<meta name="color-scheme" content="dark">'`; for each name `$ui -match "preset: '$name'"`; `$ui -notmatch 'Leises Albert-Profil|Standardprofil|Fortsetzen'`; `$ui -notmatch '(?i)<style|\sstyle='`; the existing single-script/textContent/no-URL asserts stay.
 
 - [ ] **Step 2: Implement the page**
   - `<meta name="color-scheme" content="dark">` in `<head>`; no `<style>`, no `style=` attributes.
-  - Andy section order: profile line (`h3`, "Profil: <Label>"), the four buttons (`Voll`, `Normal`, `Leise`, `Aus`, each `post({preset: '<name>'})`, the active one's text `[Voll]`), a hint line, then "Feineinstellung: GPU-Anteil bei PC-Nutzung (0-100 %)" with the existing input and save button, then slots and log.
+  - Andy section order: a new head div (profile line `h3` "Profil: <Label>", hint line), then `controls` (the four buttons `Voll`, `Normal`, `Leise`, `Aus`, each `post({preset: '<name>'})`; then "Feineinstellung: GPU-Anteil bei PC-Nutzung (0-100 %)" with the existing input and save button), then `andyView` (slots, log).
+  - The buttons are created once at load; `render` only changes their `textContent` (active one `[Voll]`). Rebuilding them every 3 s poll would drop focus and clicks, and `post()` (`ui.html:34,45`) would not disable new nodes.
+  - After a successful post, call `poll()` at once.
+  - The share input takes `a.share` on each render unless it has focus; otherwise "Anteil speichern" would silently write 50 over Voll.
   - Label: `voll`→Voll, `normal`→Normal, `leise`→Leise, `aus`→Aus, `aus` with `cluster`→"Aus (Cluster läuft)", `custom`→"Eigene Werte (Anteil N %, Hitze <the four numbers as packetMinutes/quietFan/maxTemp/resumeTemp, "Standard" for `null`, "ungültig" for `'invalid'`>)".
   - Hint, only when `cluster` is true: "GPU-Cluster läuft: auf Aus lassen, sonst nimmt Andy den Port, sobald der Cluster stoppt."
   - Slots: when `slots.skipped`, one line "Andy pausiert" (or "Cluster läuft" when `cluster`) instead of the table.
@@ -121,11 +129,11 @@ The real tests need Windows PowerShell 5.1 (P/Invoke in `Read-BoundedText`) and 
 ### Task 4: Installer payloads and docs
 
 **Files:**
-- Modify: `tools/winpc/install-agent.ps1:29-30` (the `'agent.ps1'` and `'ui.html'` entries), `tools/winpc/README.md:42-57`, `docs/specs/2026-10-12-windows-pc-manager.md` (action list)
+- Modify: `tools/winpc/install-agent.ps1:29-31` (the `'agent.ps1'`, `'ui.html'` and `'diag.ps1'` entries), `tools/winpc/README.md:42-57`, `docs/specs/2026-10-12-windows-pc-manager.md` (action list)
 
-- [ ] **Step 1: Regenerate both payloads** from the committed files: `b=$(base64 -w0 agent.ps1)` and `perl -pi -e "s|^(\s*'agent.ps1' = ')[^']+(')|\${1}$b\${2}|"`, the same for `ui.html`; `diag.ps1` untouched.
+- [ ] **Step 1: Regenerate all three payloads** from the committed files: `b=$(base64 -w0 agent.ps1)` and `perl -pi -e "s|^(\s*'agent.ps1' = ')[^']+(')|\${1}$b\${2}|" install-agent.ps1`, the same for `ui.html` and `diag.ps1`.
 
-- [ ] **Step 2: Parity check on Linux:** `perl -ne "print \$1 if /^\s*'agent.ps1' = '([^']+)'/" install-agent.ps1 | base64 -d | cmp - agent.ps1` → no output; same for `ui.html` and `diag.ps1`.
+- [ ] **Step 2: Parity and ASCII check on Linux:** `perl -ne "print \$1 if /^\s*'agent.ps1' = '([^']+)'/" install-agent.ps1 | base64 -d | cmp - agent.ps1` → no output; same for `ui.html` and `diag.ps1`; `LC_ALL=C grep -c -P '[^\x00-\x7F]'` gives 0 for `agent.ps1`, `ui.html`, `diag.ps1`, `test-agent.ps1`.
 
 - [ ] **Step 3: Docs:** README: the `preset` action and its table, the new status fields, the dark page, "the GPU cluster is not paced by the heat profile". Spec 2026-10-12: add `preset` to the action list. AGENTS.md unchanged.
 

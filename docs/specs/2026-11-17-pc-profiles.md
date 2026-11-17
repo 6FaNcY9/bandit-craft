@@ -100,6 +100,8 @@ albert today). The probe's call text stays as it is (a test asserts it).
   the last timestamp and "(x N)".
 - Slots: when skipped, one line "Andy pausiert" instead of an error.
 - Still exactly one inline script, `textContent` rendering only, no external requests (tests assert it).
+- The source files stay pure ASCII (the installer parity test reads them as ANSI): umlauts in the page
+  script are written as JS escapes (`ä`).
 
 ## Docs
 
