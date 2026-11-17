@@ -276,10 +276,11 @@ function Assert-AuditWritable {
 function Get-PresetName([string]$Control = 'C:\bandit-ai\control') {
     $sharePath = Join-Path $Control 'batch-share.txt'; $heatPath = Join-Path $Control 'gpu-profile.json'; $flagPath = Join-Path $Control 'pause.flag'
     foreach ($path in $sharePath, $heatPath, $flagPath) { Assert-NoReparse $path }
-    # Share as watch.ps1 BatchCap: first line, 0..100, anything else 50. Read-BoundedText keeps a BOM, Get-Content drops it.
+    # Share as watch.ps1 BatchCap: first line, 0..100, anything else 50. Read-BoundedText decodes UTF-8 and keeps a BOM;
+    # Get-Content also reads UTF-16 (PS 5.1 `>`), whose bytes come out here as U+FFFD and NULs, so both are dropped.
     $share = 50
     if (Test-Path -LiteralPath $sharePath) {
-        $line = try { (((Read-BoundedText $sharePath) -split '\r?\n')[0]).TrimStart([char]0xFEFF).Trim() } catch { '' }
+        $line = try { ((((Read-BoundedText $sharePath) -replace '[\uFFFD\x00]', '') -split '\r?\n')[0]).TrimStart([char]0xFEFF).Trim() } catch { '' }
         if ($line -match '^\d{1,3}$' -and [int]$line -le 100) { $share = [int]$line }
     }
     # No file = the watcher's default; anything but exactly the four numbers = 'invalid'.
@@ -287,7 +288,7 @@ function Get-PresetName([string]$Control = 'C:\bandit-ai\control') {
     if (Test-Path -LiteralPath $heatPath) {
         $heat = 'invalid'
         try {
-            $p = (Read-BoundedText $heatPath).TrimStart([char]0xFEFF) | ConvertFrom-Json
+            $p = ((Read-BoundedText $heatPath) -replace '[\uFFFD\x00]', '').TrimStart([char]0xFEFF) | ConvertFrom-Json
             $ok = $p -is [Management.Automation.PSCustomObject] -and @($p.PSObject.Properties).Count -eq 4
             foreach ($field in 'packetMinutes', 'quietFan', 'maxTemp', 'resumeTemp') {
                 $v = if ($ok) { $p.$field }
