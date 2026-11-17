@@ -5,9 +5,10 @@ dark variant). Builds on `docs/specs/2026-10-12-windows-pc-manager.md`.
 
 ## Why
 
-The owner decided that both gaming PCs may now use their GPU fully and that the fans may run loud on
-both, albert included ("auf albert schauen wir YouTube, aber da stören die Lüfter nicht"). The PC
-manager page has only a pause switch, a share input and two heat buttons, and it does not say which
+The owner wants the gaming PCs used more fully: slayer may now run at 100 % GPU with loud fans, also
+while someone sits at it. albert stays quiet (people watch YouTube next to it; owner, 2026-11-17: "albert
+soll noch leise bleiben"), so albert keeps the quiet profile; both PCs get the same page and buttons. The
+PC manager page has only a pause switch, a share input and two heat buttons, and it does not say which
 setting is active. The owner wants more profiles, a better monitor, a retro and lightweight page that
 is darker for the eyes, and it must work reliably.
 
@@ -104,9 +105,8 @@ albert today). The probe's call text stays as it is (a test asserts it).
 
 - `tools/winpc/README.md`: the preset action, the new status fields, the dark page.
 - `docs/specs/2026-10-12-windows-pc-manager.md`: the action list gains `preset`.
-- `AGENTS.md`: the rule "albert must stay quiet" becomes the owner's decision of 2026-11-17 (both PCs may
-  run full and loud; the Leise profile stays available).
-- The albert comment in `watch.ps1:43-48` stays: editing it would force a watcher reinstall.
+- `AGENTS.md`: the rule "albert must stay quiet" stays as it is (confirmed by the owner 2026-11-17).
+- The albert comment in `watch.ps1:43-48` stays.
 
 ## Tests
 
@@ -123,4 +123,8 @@ albert today). The probe's call text stays as it is (a test asserts it).
 
 On the laptop, with the owner's fingerprint: `pc-admin run slayer tools/winpc install-agent.ps1`, then
 the same for albert, then `test-agent.ps1` on each. The installer reuses the saved parameters. No
-watcher reinstall, no bandit-nix change. While the cluster tests run both PCs stay on **Aus**.
+watcher reinstall, no bandit-nix change. Then slayer gets **Voll** and albert **Leise**. While the
+cluster tests run both PCs stay on **Aus**.
+
+Note: the heat profile governs Andy only. The GPU cluster server is not paced by it, so a cluster run on
+albert can make albert loud whatever its profile says.
