@@ -191,9 +191,11 @@ $null = New-Item -ItemType Directory -Path $nameDir
 try {
     $quiet = '{"packetMinutes":15,"quietFan":30,"maxTemp":75,"resumeTemp":50}'
     function Clear-Control { Get-ChildItem -LiteralPath $nameDir | Remove-Item -Force }
-    function Put([string]$Name, [string]$Text, [switch]$Bom) {
+    function Put([string]$Name, [string]$Text, [switch]$Bom, [switch]$Utf16) {
         $bytes = [Text.Encoding]::UTF8.GetBytes($Text)
         if ($Bom) { $bytes = [byte[]](0xEF, 0xBB, 0xBF) + $bytes }
+        # PS 5.1 `"100" > file` writes UTF-16 LE with BOM; the watcher's Get-Content reads it.
+        if ($Utf16) { $bytes = [byte[]](0xFF, 0xFE) + [Text.Encoding]::Unicode.GetBytes($Text) }
         [IO.File]::WriteAllBytes((Join-Path $nameDir $Name), [byte[]]$bytes)
     }
     function Expect([string]$Preset, [int]$Share, [string]$Case) {
@@ -206,12 +208,14 @@ try {
     Clear-Control; Put 'batch-share.txt' "100`r`n"; $null = Expect 'voll' 100 'share with CRLF'
     Clear-Control; Put 'batch-share.txt' "100`r`n7"; $null = Expect 'voll' 100 'only the first line'
     Clear-Control; Put 'batch-share.txt' '100' -Bom; $null = Expect 'voll' 100 'share with BOM'
+    Clear-Control; Put 'batch-share.txt' "100`r`n" -Utf16; $null = Expect 'voll' 100 'a UTF-16 share'
     Clear-Control; Put 'batch-share.txt' 'abc'; $null = Expect 'normal' 50 'an unreadable share'
     Clear-Control; Put 'batch-share.txt' '101'; $null = Expect 'normal' 50 'a share above 100'
     Clear-Control; Put 'batch-share.txt' '20'; $null = Expect 'custom' 20 'share 20'
     Clear-Control; Put 'batch-share.txt' '50'; Put 'gpu-profile.json' $quiet; $r = Expect 'leise' 50 'the quiet profile'
     Assert ($r.heat.maxTemp -eq 75) 'The heat profile must be reported'
     Clear-Control; Put 'gpu-profile.json' $quiet -Bom; $null = Expect 'leise' 50 'the quiet profile with BOM and no share file'
+    Clear-Control; Put 'gpu-profile.json' "$quiet`r`n" -Utf16; $null = Expect 'leise' 50 'a UTF-16 quiet profile'
     Clear-Control; Put 'batch-share.txt' '100'; Put 'gpu-profile.json' $quiet; $null = Expect 'custom' 100 'the quiet profile with share 100'
     Clear-Control; Put 'gpu-profile.json' '{"packetMinutes":15,"quietFan":30,"maxTemp":75,"resumeTemp":60}'; $null = Expect 'custom' 50 'another resume temperature'
     foreach ($bad in '{bad', '[1,2]', '{"packetMinutes":true,"quietFan":30,"maxTemp":75,"resumeTemp":50}', '{"packetMinutes":"15","quietFan":30,"maxTemp":75,"resumeTemp":50}', '{"packetMinutes":15,"quietFan":30,"maxTemp":75}', '{"packetMinutes":15,"quietFan":30,"maxTemp":75,"resumeTemp":50,"x":1}') {
@@ -223,6 +227,16 @@ try {
 } finally { Remove-Item -LiteralPath $nameDir -Recurse -Force }
 'PASS: active profile from hand-edited control files'
 #endregion presetname
+#region probelen (each status worker gets its code as one -EncodedCommand; CreateProcess allows 32767 characters)
+foreach ($part in 'Andy', 'Gpu', 'Process', 'Service', 'Autostart', 'Update') {
+    # 300 characters cover the try/ConvertTo-Json wrapper Start-Agent adds around the functions.
+    $code = (Get-ProbeFunctions $ast $part) + "`n" + ('x' * 300)
+    $length = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -EncodedCommand '.Length + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code)).Length
+    Assert ($length -lt 32767) "The $part probe command is $length characters, over the Windows limit"
+    if ($part -eq 'Andy') { "INFO: Andy probe command $length of 32767 characters" }
+}
+'PASS: every status worker command fits the Windows command line'
+#endregion probelen
 # Exercise the real dispatcher with external boundaries mocked, without touching C:\bandit-ai.
 $script:audits = @(); $script:responses = @(); $script:denyPeer = $false; $script:readCalls = 0; $script:statusCache = @{}
 function Get-PeerIdentity { param($Ip, $Method) if ($script:denyPeer) { throw 'Peer denied' }; @{ StableID = 'pc'; role = 'self' } }
