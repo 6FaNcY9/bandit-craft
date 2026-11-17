@@ -272,13 +272,54 @@ function Assert-AuditWritable {
     $audit = [IO.File]::Open('C:\bandit-ai\agent\audit.log', 'OpenOrCreate', 'Write', 'Read')
     $audit.Dispose()
 }
-function Get-AndyStatus {
+# The active profile, derived from the control files as the watcher reads them (never stored).
+function Get-PresetName([string]$Control = 'C:\bandit-ai\control') {
+    $sharePath = Join-Path $Control 'batch-share.txt'; $heatPath = Join-Path $Control 'gpu-profile.json'; $flagPath = Join-Path $Control 'pause.flag'
+    foreach ($path in $sharePath, $heatPath, $flagPath) { Assert-NoReparse $path }
+    # Share as watch.ps1 BatchCap: first line, 0..100, anything else 50. Read-BoundedText keeps a BOM, Get-Content drops it.
+    $share = 50
+    if (Test-Path -LiteralPath $sharePath) {
+        $line = try { (((Read-BoundedText $sharePath) -split '\r?\n')[0]).TrimStart([char]0xFEFF).Trim() } catch { '' }
+        if ($line -match '^\d{1,3}$' -and [int]$line -le 100) { $share = [int]$line }
+    }
+    # No file = the watcher's default; anything but exactly the four numbers = 'invalid'.
+    $heat = $null
+    if (Test-Path -LiteralPath $heatPath) {
+        $heat = 'invalid'
+        try {
+            $p = (Read-BoundedText $heatPath).TrimStart([char]0xFEFF) | ConvertFrom-Json
+            $ok = $p -is [Management.Automation.PSCustomObject] -and @($p.PSObject.Properties).Count -eq 4
+            foreach ($field in 'packetMinutes', 'quietFan', 'maxTemp', 'resumeTemp') {
+                $v = if ($ok) { $p.$field }
+                if (-not ($v -is [int] -or $v -is [long] -or $v -is [double] -or $v -is [decimal])) { $ok = $false }
+            }
+            if ($ok) { $heat = $p }
+        } catch { }
+    }
+    $name = 'custom'
+    if (Test-Path -LiteralPath $flagPath) { $name = 'aus' }
+    else {
+        $presets = Get-Presets
+        foreach ($key in $presets.Keys) {
+            $want = $presets[$key]
+            if ($want.share -ne $share) { continue }
+            if ($null -eq $want.heat) { $match = $null -eq $heat }
+            else { $match = $heat -is [Management.Automation.PSCustomObject] -and -not @($want.heat.Keys | Where-Object { [double]$heat.$_ -ne [double]$want.heat[$_] }).Count }
+            if ($match) { $name = $key; break }
+        }
+    }
+    @{ preset = $name; share = $share; heat = $heat }
+}
+function Get-AndyStatus([string]$Control = 'C:\bandit-ai\control') {
     $servers = @(Get-CimInstance Win32_Process -Filter "Name='llama-server.exe'" -OperationTimeoutSec 2 | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith('C:\bandit-ai\llama\', [StringComparison]::OrdinalIgnoreCase) })
+    $cluster = @(Get-CimInstance Win32_Process -Filter "Name='ggml-rpc-server.exe'" -OperationTimeoutSec 2 | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith('C:\bandit-ai\llama\', [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
     $mode = 'stopped'
     if ($servers.Count) { $mode = 'full'; if ($servers.CommandLine -match '--prio\s+-1(?:\s|$)') { $mode = 'shared' } }
-    Assert-NoReparse 'C:\bandit-ai\control\pause.flag'
+    $flag = Join-Path $Control 'pause.flag'
+    Assert-NoReparse $flag
     Assert-NoReparse 'C:\bandit-ai\training.lock'
-    $paused = Test-Path -LiteralPath 'C:\bandit-ai\control\pause.flag'
+    $paused = Test-Path -LiteralPath $flag
+    $preset = Get-PresetName $Control
     $lock = Get-Item -LiteralPath 'C:\bandit-ai\training.lock' -ErrorAction SilentlyContinue
     $training = $null -ne $lock -and ([datetime]::Now - $lock.LastWriteTime).TotalHours -lt 24
     if ($paused) { $mode = 'paused' }
@@ -286,8 +327,13 @@ function Get-AndyStatus {
     $logs = try { @((Read-BoundedText 'C:\bandit-ai\runtime\watch.log' -Tail) -split '\r?\n' | Where-Object { $_ } | Select-Object -Last 20) } catch { @{ error = $_.Exception.Message } }
     # ForEach-Object unwraps the array IRM emits as one object, which PS 5.1 would write as {"value":[...]};
     # the comma keeps a single slot an array through the try.
-    $slots = try { , @(Invoke-RestMethod -Uri 'http://127.0.0.1:8081/slots' -TimeoutSec 2 -MaximumRedirection 0 -UseBasicParsing | ForEach-Object { $_ }) } catch { @{ error = $_.Exception.Message } }
-    @{ mode = $mode; paused = $paused; training = $training; logs = $logs; slots = $slots; model = @($servers | ForEach-Object { if ($_.CommandLine -match '--alias\s+(\S+)') { $Matches[1] } }) }
+    # Paused or cluster: 8081 is not Andy (the cluster server holds it), so the probe would only time out.
+    $slots = @{ skipped = $true }
+    if (-not ($paused -or $cluster)) {
+        $slots = try { , @(Invoke-RestMethod -Uri 'http://127.0.0.1:8081/slots' -TimeoutSec 2 -MaximumRedirection 0 -UseBasicParsing | ForEach-Object { $_ }) } catch { @{ error = $_.Exception.Message } }
+    }
+    @{ mode = $mode; paused = $paused; training = $training; logs = $logs; slots = $slots; model = @($servers | ForEach-Object { if ($_.CommandLine -match '--alias\s+(\S+)') { $Matches[1] } })
+        preset = $preset.preset; share = $preset.share; heat = $preset.heat; cluster = $cluster }
 }
 function Get-GpuStatus {
     $published = try { Read-BoundedText 'C:\bandit-ai\runtime\status-8081\gpu.json' | ConvertFrom-Json } catch { @{ error = $_.Exception.Message } }
@@ -436,6 +482,12 @@ function Invoke-AgentRequest($Context) {
         try { $Context.Response.Close() } catch { }
     }
 }
+# The text a status worker runs: it is a separate powershell.exe and has only these functions.
+function Get-ProbeFunctions($Ast, [string]$Part) {
+    $names = @('Assert-NoReparse', 'Read-BoundedText', 'Invoke-Program', "Get-${Part}Status")
+    if ($Part -eq 'Andy') { $names += 'Get-Presets', 'Get-PresetName' }
+    ($Ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $names }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"
+}
 function Start-Agent {
     if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne 'S-1-5-18') { throw 'Agent must run as SYSTEM' }
     $script:config = Read-BoundedText 'C:\bandit-ai\agent\config.json' | ConvertFrom-Json
@@ -457,10 +509,7 @@ function Start-Agent {
     $ast = [Management.Automation.Language.Parser]::ParseFile($PSCommandPath, [ref]$tokens, [ref]$errors)
     if ($errors.Count) { throw 'Agent parse failed' }
     $script:probeFunctions = @{}
-    foreach ($part in 'Andy', 'Gpu', 'Process', 'Service', 'Autostart', 'Update') {
-        $names = @('Assert-NoReparse', 'Read-BoundedText', 'Invoke-Program', "Get-${part}Status")
-        $script:probeFunctions[$part] = ($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $names }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"
-    }
+    foreach ($part in 'Andy', 'Gpu', 'Process', 'Service', 'Autostart', 'Update') { $script:probeFunctions[$part] = Get-ProbeFunctions $ast $part }
     $listener = New-Object Net.HttpListener
     $listener.Prefixes.Add("https://$authority/")
     $listener.TimeoutManager.HeaderWait = [TimeSpan]::FromSeconds(10)

@@ -21,7 +21,7 @@ function Invoke-Diag([string]$Request) {
 
 # The agent's own readers (agent.ps1 beside this file, same protected folder).
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'agent.ps1'), [ref]$null, [ref]$null)
-foreach ($definition in $ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in @('Assert-NoReparse', 'Read-BoundedText', 'Invoke-Program', 'Get-AndyStatus', 'Get-GpuStatus') }, $true)) {
+foreach ($definition in $ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in @('Assert-NoReparse', 'Read-BoundedText', 'Invoke-Program', 'Get-AndyStatus', 'Get-GpuStatus', 'Get-Presets', 'Get-PresetName') }, $true)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
 try { Invoke-Diag "$env:SSH_ORIGINAL_COMMAND" } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 2 }
