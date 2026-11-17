@@ -185,6 +185,44 @@ try {
 } finally { Remove-Item -LiteralPath $presetDir -Recurse -Force }
 'PASS: presets write the control files in order'
 #endregion presets
+#region presetname (self-contained; the files as the owner or an editor may leave them)
+$nameDir = Join-Path ([IO.Path]::GetTempPath()) ('bandit-presetname-test-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $nameDir
+try {
+    $quiet = '{"packetMinutes":15,"quietFan":30,"maxTemp":75,"resumeTemp":50}'
+    function Clear-Control { Get-ChildItem -LiteralPath $nameDir | Remove-Item -Force }
+    function Put([string]$Name, [string]$Text, [switch]$Bom) {
+        $bytes = [Text.Encoding]::UTF8.GetBytes($Text)
+        if ($Bom) { $bytes = [byte[]](0xEF, 0xBB, 0xBF) + $bytes }
+        [IO.File]::WriteAllBytes((Join-Path $nameDir $Name), [byte[]]$bytes)
+    }
+    function Expect([string]$Preset, [int]$Share, [string]$Case) {
+        $r = Get-PresetName $nameDir
+        Assert ($r.preset -ceq $Preset -and $r.share -eq $Share) "Profile name for ${Case}: got $($r.preset)/$($r.share)"
+        return $r
+    }
+    Clear-Control; $r = Expect 'normal' 50 'an empty folder'; Assert ($null -eq $r.heat) 'No profile file must read as the default heat'
+    Clear-Control; Put 'batch-share.txt' '100'; $null = Expect 'voll' 100 'share 100'
+    Clear-Control; Put 'batch-share.txt' "100`r`n"; $null = Expect 'voll' 100 'share with CRLF'
+    Clear-Control; Put 'batch-share.txt' "100`r`n7"; $null = Expect 'voll' 100 'only the first line'
+    Clear-Control; Put 'batch-share.txt' '100' -Bom; $null = Expect 'voll' 100 'share with BOM'
+    Clear-Control; Put 'batch-share.txt' 'abc'; $null = Expect 'normal' 50 'an unreadable share'
+    Clear-Control; Put 'batch-share.txt' '101'; $null = Expect 'normal' 50 'a share above 100'
+    Clear-Control; Put 'batch-share.txt' '20'; $null = Expect 'custom' 20 'share 20'
+    Clear-Control; Put 'batch-share.txt' '50'; Put 'gpu-profile.json' $quiet; $r = Expect 'leise' 50 'the quiet profile'
+    Assert ($r.heat.maxTemp -eq 75) 'The heat profile must be reported'
+    Clear-Control; Put 'gpu-profile.json' $quiet -Bom; $null = Expect 'leise' 50 'the quiet profile with BOM and no share file'
+    Clear-Control; Put 'batch-share.txt' '100'; Put 'gpu-profile.json' $quiet; $null = Expect 'custom' 100 'the quiet profile with share 100'
+    Clear-Control; Put 'gpu-profile.json' '{"packetMinutes":15,"quietFan":30,"maxTemp":75,"resumeTemp":60}'; $null = Expect 'custom' 50 'another resume temperature'
+    foreach ($bad in '{bad', '[1,2]', '{"packetMinutes":true,"quietFan":30,"maxTemp":75,"resumeTemp":50}', '{"packetMinutes":"15","quietFan":30,"maxTemp":75,"resumeTemp":50}', '{"packetMinutes":15,"quietFan":30,"maxTemp":75}', '{"packetMinutes":15,"quietFan":30,"maxTemp":75,"resumeTemp":50,"x":1}') {
+        Clear-Control; Put 'gpu-profile.json' $bad; $r = Expect 'custom' 50 "profile $bad"
+        Assert ($r.heat -ceq 'invalid') "A broken profile must read as invalid: $bad"
+    }
+    Clear-Control; Put 'batch-share.txt' '50'; Put 'gpu-profile.json' $quiet; Put 'pause.flag' ''; $r = Expect 'aus' 50 'a paused PC'
+    Assert ($r.heat.maxTemp -eq 75) 'A paused PC must still report its heat profile'
+} finally { Remove-Item -LiteralPath $nameDir -Recurse -Force }
+'PASS: active profile from hand-edited control files'
+#endregion presetname
 # Exercise the real dispatcher with external boundaries mocked, without touching C:\bandit-ai.
 $script:audits = @(); $script:responses = @(); $script:denyPeer = $false; $script:readCalls = 0; $script:statusCache = @{}
 function Get-PeerIdentity { param($Ip, $Method) if ($script:denyPeer) { throw 'Peer denied' }; @{ StableID = 'pc'; role = 'self' } }
@@ -267,11 +305,49 @@ foreach ($head in $true, $false) {
 'PASS: HEAD answers with headers only'
 # Invoke-RestMethod emits llama-server's /slots array as one object; PS 5.1 then writes it as
 # {"value":[...],"Count":n} and the page's slot table stays empty (seen on slayer).
-function Invoke-RestMethod { '[{"id":0,"is_processing":true}]' | ConvertFrom-Json }
-$andyJson = ConvertTo-Json -InputObject (Get-AndyStatus) -Depth 12 -Compress
-Remove-Item Function:\Invoke-RestMethod
-Assert ($andyJson -match '"slots":\[\{"id":0') "Slots must be a JSON array: $andyJson"
-'PASS: llama-server slots reach the page as a JSON array'
+#region status (self-contained: a temp control folder and mocked processes, never the PC's own state)
+$statusDir = Join-Path ([IO.Path]::GetTempPath()) ('bandit-status-test-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $statusDir
+$script:cim = @{}; $script:slotCalls = 0
+function Get-CimInstance { param($ClassName, $Filter, $OperationTimeoutSec) $script:cim[$Filter] }
+function Invoke-RestMethod { $script:slotCalls++; '[{"id":0,"is_processing":true}]' | ConvertFrom-Json }
+try {
+    $a = Get-AndyStatus $statusDir
+    $andyJson = ConvertTo-Json -InputObject $a -Depth 12 -Compress
+    Assert ($andyJson -match '"slots":\[\{"id":0' -and $script:slotCalls -eq 1) "Slots must be a JSON array: $andyJson"
+    'PASS: llama-server slots reach the page as a JSON array'
+    Assert ($a.preset -ceq 'normal' -and $a.share -eq 50 -and $null -eq $a.heat -and $a.cluster -eq $false) "Status must carry the profile: $andyJson"
+    [IO.File]::WriteAllText((Join-Path $statusDir 'pause.flag'), '')
+    $script:slotCalls = 0; $a = Get-AndyStatus $statusDir
+    Assert ($a.slots.skipped -eq $true -and $script:slotCalls -eq 0 -and $a.preset -ceq 'aus' -and $a.paused) 'A paused PC must not probe the slots'
+    Remove-Item -LiteralPath (Join-Path $statusDir 'pause.flag')
+    $script:cim["Name='ggml-rpc-server.exe'"] = [pscustomobject]@{ ExecutablePath = 'C:\bandit-ai\llama\ggml-rpc-server.exe' }
+    $script:slotCalls = 0; $a = Get-AndyStatus $statusDir
+    Assert ($a.cluster -eq $true -and $a.slots.skipped -eq $true -and $script:slotCalls -eq 0) 'A running cluster server must be shown and not probed'
+    $script:cim["Name='ggml-rpc-server.exe'"] = [pscustomobject]@{ ExecutablePath = 'C:\temp\ggml-rpc-server.exe' }
+    $script:slotCalls = 0; $a = Get-AndyStatus $statusDir
+    Assert ($a.cluster -eq $false -and $script:slotCalls -eq 1) 'Only the cluster server in C:\bandit-ai\llama counts'
+} finally {
+    Remove-Item Function:\Invoke-RestMethod, Function:\Get-CimInstance
+    Remove-Item -LiteralPath $statusDir -Recurse -Force
+}
+'PASS: status shows the profile and the cluster, and probes no slots while paused'
+#endregion status
+# Status parts run in a separate powershell.exe that only gets the functions Start-Agent hands it.
+$workerDir = Join-Path ([IO.Path]::GetTempPath()) ('bandit-worker-test-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $workerDir
+try {
+    [IO.File]::WriteAllText((Join-Path $workerDir 'batch-share.txt'), '50')
+    [IO.File]::WriteAllText((Join-Path $workerDir 'gpu-profile.json'), '{"packetMinutes":15,"quietFan":30,"maxTemp":75,"resumeTemp":50}')
+    $code = (Get-ProbeFunctions $ast 'Andy') + "`n`$ErrorActionPreference = 'Stop'; ConvertTo-Json -Compress -InputObject (Get-PresetName '$workerDir')"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+    $out = & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -EncodedCommand $encoded
+    Assert ((($out | Out-String) | ConvertFrom-Json).preset -ceq 'leise') "The Andy probe worker lacks a function: $out"
+} finally { Remove-Item -LiteralPath $workerDir -Recurse -Force }
+'PASS: the Andy probe worker has every function it calls'
+$diagText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'diag.ps1'))
+Assert ($diagText -match "'Get-Presets'" -and $diagText -match "'Get-PresetName'") 'diag andy must load the preset helpers'
+'PASS: diag andy has the preset helpers'
 $ui =[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ui.html'))
 Assert ([regex]::Matches($ui, '(?i)<script\b').Count -eq 1 -and [regex]::Matches($ui, '(?s)<script>(.*?)</script>').Count -eq 1) 'Exactly one inline script required'
 Assert ($ui -notmatch '(?i)innerHTML|outerHTML|insertAdjacentHTML|document\.write|<script[^>]+src=') 'Unsafe DOM or external script'
