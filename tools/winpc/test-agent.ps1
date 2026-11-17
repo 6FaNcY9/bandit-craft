@@ -156,6 +156,35 @@ try {
     Remove-Item Function:\Get-Item -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $temp -Recurse -Force
 }
+#region presets (self-contained, so a Linux scratch harness can run it with stubbed file readers)
+foreach ($role in 'self','operator','owner') {
+    Assert ((Get-AndyAction ('{"preset":"aus"}' | ConvertFrom-Json) $role).action -ceq 'preset:aus') 'Preset role rejected'
+}
+foreach ($body in '{"preset":"x"}','{"preset":"Voll"}','{"preset":null}','{"preset":1}','{"preset":["voll"]}','{"preset":"voll","pause":true}') {
+    Reject { Get-AndyAction ($body | ConvertFrom-Json) 'owner' } "Invalid preset accepted: $body"
+}
+Assert (((Get-AndyAction ('{"preset":"voll"}' | ConvertFrom-Json) 'owner').writes.target -join ',') -ceq 'batch-share.txt,gpu-profile.json,pause.flag') 'Preset write order changed'
+$presetDir = Join-Path ([IO.Path]::GetTempPath()) ('bandit-preset-test-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $presetDir
+try {
+    $flag = Join-Path $presetDir 'pause.flag'; $shareFile = Join-Path $presetDir 'batch-share.txt'; $heatFile = Join-Path $presetDir 'gpu-profile.json'
+    [IO.File]::WriteAllText($flag, ''); [IO.File]::WriteAllText($shareFile, '20')
+    [IO.File]::WriteAllText($heatFile, '{"packetMinutes":5,"quietFan":40,"maxTemp":80,"resumeTemp":60}')
+    Write-Change (Get-AndyAction ('{"preset":"voll"}' | ConvertFrom-Json) 'owner') $presetDir
+    Assert ((Read-BoundedText $shareFile) -ceq '100' -and -not (Test-Path $heatFile) -and -not (Test-Path $flag)) 'Preset voll wrote the wrong files'
+    Write-Change (Get-AndyAction ('{"preset":"normal"}' | ConvertFrom-Json) 'owner') $presetDir
+    Assert ((Read-BoundedText $shareFile) -ceq '50' -and -not (Test-Path $heatFile) -and -not (Test-Path $flag)) 'Preset normal wrote the wrong files'
+    Write-Change (Get-AndyAction ('{"preset":"leise"}' | ConvertFrom-Json) 'owner') $presetDir
+    $heat = (Read-BoundedText $heatFile) | ConvertFrom-Json
+    Assert ((Read-BoundedText $shareFile) -ceq '50' -and $heat.packetMinutes -eq 15 -and $heat.quietFan -eq 30 -and $heat.maxTemp -eq 75 -and $heat.resumeTemp -eq 50 -and -not (Test-Path $flag)) 'Preset leise wrote the wrong files'
+    Write-Change (Get-AndyAction ('{"preset":"aus"}' | ConvertFrom-Json) 'owner') $presetDir
+    Assert ((Test-Path $flag) -and (Read-BoundedText $shareFile) -ceq '50' -and ((Read-BoundedText $heatFile) | ConvertFrom-Json).maxTemp -eq 75) 'Preset aus must only set the flag'
+    Write-Change (Get-AndyAction ('{"share":70}' | ConvertFrom-Json) 'owner') $presetDir
+    Assert ((Read-BoundedText $shareFile) -ceq '70') 'Single actions must still write through Write-Change'
+    Assert (@(Get-ChildItem $presetDir -Filter '*.tmp').Count -eq 0) 'Temporary control files leaked'
+} finally { Remove-Item -LiteralPath $presetDir -Recurse -Force }
+'PASS: presets write the control files in order'
+#endregion presets
 # Exercise the real dispatcher with external boundaries mocked, without touching C:\bandit-ai.
 $script:audits = @(); $script:responses = @(); $script:denyPeer = $false; $script:readCalls = 0; $script:statusCache = @{}
 function Get-PeerIdentity { param($Ip, $Method) if ($script:denyPeer) { throw 'Peer denied' }; @{ StableID = 'pc'; role = 'self' } }
@@ -190,6 +219,12 @@ foreach ($role in 'self','operator','owner') { $script:role = $role; Dispatch 'P
 Assert ($script:writes -eq 3 -and $script:audits.Count -eq 5) 'Andy roles must write and audit each allowed POST'
 Assert (($script:responses[-3..-1] -join ',') -eq '200,200,200') 'Allowed Andy requests failed'
 'PASS: all three roles reach only the Andy control route and every allowed POST is audited'
+$script:targets = @()
+function Write-Control { param($Action) $script:targets += $Action.target }
+function Read-RequestBody { param($Request) $script:readCalls++; '{"preset":"leise"}' }
+$script:role = 'operator'; Dispatch 'POST' '/api/andy'
+Assert (($script:targets -join ',') -ceq 'batch-share.txt,gpu-profile.json,pause.flag' -and $script:audits[-1].action -ceq 'preset:leise' -and $script:responses[-1] -eq 200) 'A preset POST must write its three files in order and audit preset:leise'
+'PASS: a preset POST writes its three control files in order with one audit line'
 $script:probeFunctions = @{ Andy=''; Gpu=''; Process=''; Service=''; Autostart=''; Update='' }
 $script:statusCache = @{}; $script:probeCalls = 0
 function Invoke-Program {
