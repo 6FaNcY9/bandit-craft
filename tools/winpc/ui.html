@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="de">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bandit PC</title></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Bandit PC</title></head>
 <body>
 <h1>Bandit PC - Andy und Windows</h1>
 <p id="connection" role="status">Verbinde...</p>
@@ -26,10 +26,15 @@ function section(title) {
     return s;
 }
 const andy = section('Andy');
-const andyView = element('div', undefined, andy);
+const andyHead = element('div', undefined, andy);
+const profileLine = element('h3', 'Profil: unbekannt', andyHead);
+const hint = element('p', '', andyHead);
 const controls = element('div', undefined, andy);
 const feedback = element('p', '', controls);
 feedback.setAttribute('role', 'status');
+const presetRow = element('p', undefined, controls);
+const fineRow = element('p', undefined, controls);
+const andyView = element('div', undefined, andy);
 async function post(body) {
     for (const control of controls.querySelectorAll('button, input')) control.disabled = true;
     try {
@@ -40,25 +45,54 @@ async function post(body) {
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || String(response.status));
         feedback.textContent = 'Gespeichert. Der Watcher liest die Einstellung im naechsten Zyklus.';
+        poll();
     } catch (error) { feedback.textContent = 'Fehler: ' + error.message; }
     finally { for (const control of controls.querySelectorAll('button, input')) control.disabled = false; }
 }
-function button(label, action) {
-    const b = element('button', label, controls);
+function button(label, action, parent) {
+    if (parent.lastChild) parent.appendChild(document.createTextNode(' '));
+    const b = element('button', label, parent);
     b.type = 'button';
     b.addEventListener('click', action);
+    return b;
 }
-button('Pause', () => post({pause: true}));
-button('Fortsetzen', () => post({pause: false}));
-const label = element('label', 'GPU-Anteil bei PC-Nutzung (0-100 %): ', controls);
+// Created once: render only relabels them, so a poll never swallows a click or focus.
+const presetNames = {voll: 'Voll', normal: 'Normal', leise: 'Leise', aus: 'Aus'};
+const presetButtons = {
+    voll: button('Voll', () => post({preset: 'voll'}), presetRow),
+    normal: button('Normal', () => post({preset: 'normal'}), presetRow),
+    leise: button('Leise', () => post({preset: 'leise'}), presetRow),
+    aus: button('Aus', () => post({preset: 'aus'}), presetRow)
+};
+const label = element('label', 'Feineinstellung: GPU-Anteil bei PC-Nutzung (0-100 %): ', fineRow);
 const share = element('input', undefined, label);
 share.type = 'number'; share.min = '0'; share.max = '100'; share.step = '1'; share.value = '50';
 button('Anteil speichern', () => {
     if (!share.value || !share.checkValidity()) { feedback.textContent = 'Bitte eine ganze Zahl von 0 bis 100 eingeben.'; return; }
     post({share: Number(share.value)});
-});
-button('Leises Albert-Profil', () => post({profile: {packetMinutes: 15, quietFan: 30, maxTemp: 75, resumeTemp: 50}}));
-button('Standardprofil', () => post({profile: null}));
+}, fineRow);
+function heatText(h) {
+    if (h === null || h === undefined) return 'Standard';
+    if (h === 'invalid') return 'ung\u00fcltig';
+    return [h.packetMinutes, h.quietFan, h.maxTemp, h.resumeTemp].join('/');
+}
+function presetLabel(a) {
+    if (a.preset === 'aus' && a.cluster) return 'Aus (Cluster l\u00e4uft)';
+    if (presetNames[a.preset]) return presetNames[a.preset];
+    return 'Eigene Werte (Anteil ' + value(a.share) + ' %, Hitze ' + heatText(a.heat) + ')';
+}
+// Consecutive lines with the same text after the timestamp become one line with the last stamp.
+function collapseLog(lines) {
+    const merged = [];
+    for (const line of lines) {
+        const text = String(line), cut = text.indexOf(' ');
+        const stamp = cut < 0 ? '' : text.slice(0, cut), rest = cut < 0 ? text : text.slice(cut + 1);
+        const last = merged[merged.length - 1];
+        if (last && last.rest === rest) { last.stamp = stamp; last.count++; }
+        else merged.push({stamp, rest, count: 1});
+    }
+    return merged.map(m => (m.stamp ? m.stamp + ' ' : '') + m.rest + (m.count > 1 ? ' (x ' + m.count + ')' : ''));
+}
 const gpu = section('GPU');
 const processes = section('Prozesse');
 const services = section('Dienste');
@@ -82,25 +116,36 @@ function resetSection(s) { while (s.children.length > 1) s.removeChild(s.lastChi
 function render(status) {
     clear(andyView);
     const a = status.andy || {error: 'Keine Daten'};
+    profileLine.textContent = 'Profil: ' + (a.error ? 'unbekannt' : presetLabel(a));
+    hint.textContent = a.cluster ? 'GPU-Cluster l\u00e4uft: auf Aus lassen, sonst nimmt Andy den Port, sobald der Cluster stoppt.' : '';
+    for (const [key, b] of Object.entries(presetButtons)) b.textContent = key === a.preset ? '[' + presetNames[key] + ']' : presetNames[key];
+    if (document.activeElement !== share && typeof a.share === 'number') share.value = String(a.share);
     if (a.error) element('p', 'Fehler: ' + a.error, andyView);
     else {
         element('p', 'Modus: ' + value(a.mode) + ' | Modell: ' + value(a.model), andyView);
         element('h3', 'Aktuelle Anfragen / Slots', andyView);
-        renderTable(andyView, a.slots, [['id', 'Slot'], ['is_processing', 'Aktiv'], ['n_ctx', 'Kontext'], ['next_token', 'Token'], ['params', 'Parameter'], ['timings', 'Token / Sekunde und Zeiten']]);
+        if (a.slots && a.slots.skipped) element('p', a.cluster ? 'Cluster l\u00e4uft' : 'Andy pausiert', andyView);
+        else renderTable(andyView, a.slots, [['id', 'Slot'], ['is_processing', 'Aktiv'], ['n_ctx', 'Kontext'], ['next_token', 'Token'], ['params', 'Parameter'], ['timings', 'Token / Sekunde und Zeiten']]);
         element('h3', 'Watcher-Protokoll', andyView);
         const log = element('pre', undefined, andyView);
-        log.textContent = Array.isArray(a.logs) ? a.logs.join('\n') : value(a.logs);
+        log.textContent = Array.isArray(a.logs) ? collapseLog(a.logs).join('\n') : value(a.logs);
     }
     resetSection(gpu);
     const g = status.gpu || {error: 'Keine Daten'};
     if (g.error) element('p', 'Fehler: ' + g.error, gpu);
     else {
-        const published = g.published;
-        if (published && !published.error) {
-            const data = Object.assign({}, published, {share: typeof published.share === 'number' ? (published.share * 100).toFixed(1) + ' %' : null, andyLoad: g.andyLoad});
-            renderTable(gpu, data, [['share', 'Andy-Anteil'], ['others', 'Andere (%)'], ['andyLoad', 'Andy-Last'], ['temp', 'Temperatur (C)'], ['fan', 'Luefter (%)'], ['resting', 'Ruhephase'], ['idle', 'Inaktiv (s)'], ['at', 'Stand']]);
-        } else renderTable(gpu, published, []);
-        renderTable(gpu, g.sensors, [['temperature', 'Temperatur (C)'], ['fan', 'Luefter (%)'], ['utilization', 'GPU-Last (%)'], ['memoryUsedMB', 'VRAM benutzt (MB)'], ['memoryTotalMB', 'VRAM gesamt (MB)']]);
+        // One table: sensors (nvidia-smi) per GPU, the watcher's published values beside them.
+        const published = g.published && !g.published.error ? g.published : {};
+        const sensors = g.sensors && !g.sensors.error ? (Array.isArray(g.sensors) ? g.sensors : [g.sensors]) : [];
+        if (g.published && g.published.error) element('p', 'Fehler: ' + g.published.error, gpu);
+        if (g.sensors && g.sensors.error) element('p', 'Fehler: ' + g.sensors.error, gpu);
+        const rows = (sensors.length ? sensors : [{}]).map(s => ({
+            temperature: s.temperature, fan: s.fan, utilization: s.utilization,
+            vram: s.memoryUsedMB === undefined ? null : s.memoryUsedMB + ' / ' + s.memoryTotalMB,
+            share: typeof published.share === 'number' ? (published.share * 100).toFixed(1) + ' %' : null,
+            others: published.others, resting: published.resting, idle: published.idle
+        }));
+        renderTable(gpu, rows, [['temperature', 'Temperatur (C)'], ['fan', 'Luefter (%)'], ['utilization', 'GPU-Last (%)'], ['vram', 'VRAM (MB)'], ['share', 'Andy-Anteil'], ['others', 'Andere (%)'], ['resting', 'Ruhephase'], ['idle', 'Inaktiv (s)']]);
     }
     resetSection(processes);
     renderTable(processes, status.processes, [['name', 'Name'], ['id', 'PID'], ['startTime', 'Start'], ['cpuSeconds', 'CPU (s)'], ['workingSetMB', 'RAM (MB)'], ['gpu', 'GPU']]);
