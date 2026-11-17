@@ -93,7 +93,7 @@ form-action 'none'` and `X-Content-Type-Options: nosniff`.
 
 | Area | View (all roles) | Actions |
 | --- | --- | --- |
-| Andy | mode (full/shared/stopped/paused/training) from the watcher log and processes, model, current request from llama-server `/slots` when it runs (prompt size, tokens, tok/s), last watcher log lines; numbers that cannot be known are shown as unknown | `self`/`operator`/`owner`: pause/resume, gaming share, heat profile (files in `control`) |
+| Andy | mode (full/shared/stopped/paused/training) from the watcher log and processes, model, current request from llama-server `/slots` when it runs (prompt size, tokens, tok/s), last watcher log lines; numbers that cannot be known are shown as unknown | `self`/`operator`/`owner`: profile (`preset`: voll/normal/leise/aus, spec 2026-11-17-pc-profiles), pause/resume, gaming share, heat profile (files in `control`) |
 | GPU | share given, other programs' load, Andy's load, temperature, fan, resting | none |
 | Processes | name, PID, start time, CPU, RAM, GPU | admin: end |
 | Services | name, display name, state, start type, binary path | admin: start, stop, restart, start type |

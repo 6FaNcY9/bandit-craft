@@ -3,7 +3,7 @@
 One Windows PowerShell 5.1 SYSTEM agent serves a German dashboard over an exact
 Tailscale HTTPS hostname. It monitors Andy, GPU, processes, services, autostart
 and cached updates. All three roles (`self`, `operator`, `owner`) can view and
-change Andy's pause, gaming share and heat profile. Access is by untagged,
+change Andy's profile, pause, gaming share and heat profile. Access is by untagged,
 unexpired node StableID, checked with `tailscale whois` before reading a body.
 
 Find StableIDs in `tailscale status --json`: each node's `ID` is its StableID
@@ -44,6 +44,27 @@ Files on the PC:
   Profile numbers: packetMinutes 0-1440, quietFan 0-100, maxTemp 1-100,
   resumeTemp 0-100 and strictly below maxTemp. Zero packetMinutes means unlimited.
   `profile: null` removes the override; the quiet Albert preset is 15/30/75/50.
+- Profiles: `POST /api/andy` `{"preset":"voll"|"normal"|"leise"|"aus"}` (exact,
+  lower case, the only key) writes the control files in this order and audits
+  `preset:<name>`:
+
+  | Preset | `batch-share.txt` | `gpu-profile.json` | `pause.flag` |
+  | --- | --- | --- | --- |
+  | `voll` | 100 | removed (watcher default) | removed last |
+  | `normal` | 50 | removed | removed last |
+  | `leise` | 50 | 15/30/75/50 | removed last |
+  | `aus` | untouched | untouched | created |
+
+  The status `andy` part adds `preset` (derived from the files on every read,
+  `custom` when they match no preset), `share`, `heat` (object, `null` for the
+  default, `invalid`) and `cluster` (a `ggml-rpc-server.exe` from
+  `C:\bandit-ai\llama` runs). While paused or while the cluster runs the
+  `/slots` probe is skipped. Cluster runs need `aus`: a running watcher starts
+  Andy on 8081 as soon as the cluster server stops. The heat profile paces Andy
+  only; the GPU cluster server is not paced by it.
+- The page is dark (`color-scheme: dark`, no stylesheet; the CSP allows no inline
+  styles), shows "Profil: <name>" with the four buttons, the share input as
+  "Feineinstellung", one GPU table, and merges repeated watcher log lines.
 - `C:\bandit-ai\runtime`: existing watcher log and status-8081/gpu.json,
   read as bounded text with reparse-point refusal. `/slots` is loopback-only.
 
