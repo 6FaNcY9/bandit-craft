@@ -28,6 +28,7 @@ Assert ($installer.IndexOf('Remove-BroadWrite $base') -lt $installer.IndexOf('Ne
 Assert ($installer -notmatch 'Get-Command tailscale' -and $installer -match '\$env:ProgramFiles\\Tailscale\\tailscale\.exe') 'Tailscale must be the Program Files binary'
 Assert ($installer -match 'AtStartup' -and $installer -match 'UserId .SYSTEM.' -and $installer -match 'RestartCount') 'SYSTEM restart task missing'
 Assert ($installer -match 'RenewCertificate' -and $installer -match 'bandit-agent-renew') 'Certificate renewal task missing'
+Assert ($installer.Contains("try { Install-Agent } catch { if (`$old) { Start-ScheduledTask -TaskName 'bandit-agent'")) 'A failed install must start the old agent again (it was stopped before the checks)'
 Assert ($installer -match 'CngKey.Import' -and $installer -match 'CopyWithPrivateKey' -and $installer -match 'netsh.exe.*add sslcert') 'Built-in certificate conversion/binding missing'
 Assert ($installer.IndexOf('$certObject = Import-PfxCertificate') -lt $installer.IndexOf('http add sslcert')) 'Import must precede SSL binding'
 Assert ($installer -match 'ReadAllBytes\(\$PSCommandPath\)' -and $installer -match 'Set-ExactAcl "\$agent\\install-agent.ps1"') 'Protected renewal installer copy missing'

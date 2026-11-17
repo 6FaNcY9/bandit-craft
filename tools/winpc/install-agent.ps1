@@ -334,4 +334,5 @@ foreach ($taskName in 'bandit-agent','bandit-agent-renew') {
         Start-Sleep -Milliseconds 100
     }
 }
-Install-Agent
+# The agent was stopped before Install-Agent checks its values; a failed run must not leave the page down.
+try { Install-Agent } catch { if ($old) { Start-ScheduledTask -TaskName 'bandit-agent' -ErrorAction SilentlyContinue }; throw }
