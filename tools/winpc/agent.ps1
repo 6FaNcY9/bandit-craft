@@ -189,6 +189,15 @@ function Test-Number($Value, [double]$Min, [double]$Max, [switch]$Integer) {
     $n = [double]$Value
     return -not [double]::IsNaN($n) -and -not [double]::IsInfinity($n) -and $n -ge $Min -and $n -le $Max -and (-not $Integer -or $n -eq [Math]::Truncate($n))
 }
+# The page's one-click profiles (spec 2026-11-17). Aus is not here: it only sets pause.flag.
+# heat $null = no gpu-profile.json, i.e. the watcher's default (no packets, fans free, rest 90 C until 80 C).
+function Get-Presets {
+    [ordered]@{
+        voll = @{ share = 100; heat = $null }
+        normal = @{ share = 50; heat = $null }
+        leise = @{ share = 50; heat = [ordered]@{ packetMinutes = 15; quietFan = 30; maxTemp = 75; resumeTemp = 50 } }
+    }
+}
 function Get-AndyAction($Body, [string]$Role) {
     if ($Role -cnotin @('self', 'operator', 'owner')) { throw 'Role refused' }
     if ($Body -isnot [pscustomobject]) { throw 'Object required' }
@@ -210,6 +219,19 @@ function Get-AndyAction($Body, [string]$Role) {
             if (-not (Test-Number $p.packetMinutes 0 1440) -or -not (Test-Number $p.quietFan 0 100) -or -not (Test-Number $p.maxTemp 1 100) -or -not (Test-Number $p.resumeTemp 0 100) -or $p.resumeTemp -ge $p.maxTemp) { throw 'Invalid heat profile' }
             return @{ action = 'profile'; target = 'gpu-profile.json'; delete = $false; text = ($p | ConvertTo-Json -Compress) }
         }
+        'preset' {
+            if ($Body.preset -isnot [string] -or $Body.preset -cnotin @('voll', 'normal', 'leise', 'aus')) { throw 'Unknown preset' }
+            $name = $Body.preset
+            if ($name -ceq 'aus') { return @{ action = 'preset:aus'; writes = @(@{ target = 'pause.flag'; delete = $false; text = '' }) } }
+            $p = (Get-Presets)[$name]
+            $heat = @{ target = 'gpu-profile.json'; delete = $true; text = '' }
+            if ($null -ne $p.heat) { $heat = @{ target = 'gpu-profile.json'; delete = $false; text = ($p.heat | ConvertTo-Json -Compress) } }
+            # The flag goes last, so the watcher never runs Andy on half-written values.
+            return @{ action = "preset:$name"; writes = @(
+                    @{ target = 'batch-share.txt'; delete = $false; text = ([int]$p.share).ToString([Globalization.CultureInfo]::InvariantCulture) },
+                    $heat,
+                    @{ target = 'pause.flag'; delete = $true; text = '' }) }
+        }
         default { throw 'Unknown Andy action' }
     }
 }
@@ -229,6 +251,10 @@ function Write-Control($Action, [string]$Control = 'C:\bandit-ai\control') {
         if (Test-Path -LiteralPath $target) { [IO.File]::Replace($temp, $target, [NullString]::Value) }
         else { Move-Item -LiteralPath $temp -Destination $target -Force }
     } finally { if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force } }
+}
+function Write-Change($Change, [string]$Control = 'C:\bandit-ai\control') {
+    if ($Change.writes) { foreach ($write in $Change.writes) { Write-Control $write $Control } }
+    else { Write-Control $Change $Control }
 }
 function Write-RotatedLine([string]$Path, [string]$Line) {
     Assert-NoReparse $Path
@@ -383,7 +409,7 @@ function Invoke-AgentRequest($Context) {
             $action = $change.action
             # Check audit writability before mutating; record the outcome before responding.
             Assert-AuditWritable
-            Write-Control $change
+            Write-Change $change
             $script:statusCache.Remove('andy')
             $result = 'allowed'; $code = 200
             $value = @{ ok = $true }
