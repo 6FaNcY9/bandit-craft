@@ -348,12 +348,19 @@ try {
 $diagText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'diag.ps1'))
 Assert ($diagText -match "'Get-Presets'" -and $diagText -match "'Get-PresetName'") 'diag andy must load the preset helpers'
 'PASS: diag andy has the preset helpers'
+#region page
 $ui =[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ui.html'))
 Assert ([regex]::Matches($ui, '(?i)<script\b').Count -eq 1 -and [regex]::Matches($ui, '(?s)<script>(.*?)</script>').Count -eq 1) 'Exactly one inline script required'
 Assert ($ui -notmatch '(?i)innerHTML|outerHTML|insertAdjacentHTML|document\.write|<script[^>]+src=') 'Unsafe DOM or external script'
 Assert ($ui -match 'textContent' -and $ui -match 'createElement') 'Safe DOM construction missing'
 Assert ($ui -notmatch '(?i)https?://') 'UI must not make external requests'
 'PASS: single inline script, textContent rendering, no external requests'
+Assert ($ui -match '<meta name="color-scheme" content="dark">') 'The page must ask for dark browser colours'
+foreach ($name in 'voll','normal','leise','aus') { Assert ($ui -match "preset: '$name'") "Preset button missing: $name" }
+Assert ($ui -notmatch 'Leises Albert-Profil|Standardprofil|Fortsetzen') 'The old pause and heat buttons must be gone'
+Assert ($ui -notmatch '(?i)<style|\sstyle=') 'The CSP allows no inline styles'
+'PASS: dark page with the four profile buttons and no inline styles'
+#endregion page
 $agentText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'agent.ps1'))
 Assert ($agentText -match 'OPEN_REPARSE_POINT' -and $agentText -match 'file.parents.Add') 'Runtime reads must pin ancestors and open without following links'
 Assert ($agentText -notmatch 'Access-Control-Allow' -and $agentText -notmatch 'https://[+*]') 'CORS or wildcard listener forbidden'
