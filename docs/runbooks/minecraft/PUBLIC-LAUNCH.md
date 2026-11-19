@@ -26,7 +26,7 @@ customers.
 | Claim | Backed by |
 | --- | --- |
 | Free, paid Java account required | Velocity `online-mode = true`, no offline plugin |
-| No operators, no admin items | `operators = {}`, `ops.json` emptied on every start, no RCON |
+| No operators for players; the owner is the only one | `operators` holds the owner only, `ops.json` rewritten on every start, no RCON; terms (NUTZUNGSBEDINGUNGEN) say the owner plays and can give himself items |
 | No resets, no rollbacks | design: the world is never reset; no rollback plugin installed |
 | No `/home`, `/tpa`, `/rtp`, no kits | plugin list is exactly Chunky and SModeration |
 | Hacked clients allowed | no anti-cheat plugin; `allow-flight = true` |
@@ -60,7 +60,7 @@ ever changes in the world.
 Short (up to 150 characters):
 
 ```text
-Anarchy survival. No resets, no admins, no kits, no /home. Hard mode, hacked clients allowed. Three rules. Free.
+Anarchy survival. No resets, no kits, no /home. Hard mode, hacked clients allowed. Three rules. Free.
 ```
 
 Long:
@@ -73,7 +73,7 @@ random, with nothing. What you build stands until someone finds it.
 
 - Hard difficulty, vanilla survival
 - Griefing, raiding and hacked clients are allowed
-- No operators, no admin items, no rollbacks
+- No operator rights for players (the owner is the only operator), no rollbacks
 - No /home, /tpa, /rtp, no kits, no crates
 - TNT duplication works
 - Automatic world events at random places, announced to all, vanilla loot only
@@ -106,7 +106,7 @@ Body:
 A new anarchy world opened today. The map is 10,000 x 10,000, fully generated, and will never be reset.
 
 What it is: hard survival with three rules (nothing illegal, don't crash the server, no advertising).
-Griefing and hacked clients are allowed. There are no operators, no kits, no teleport commands and no
+Griefing and hacked clients are allowed. Players get no operator rights, there are no kits, no teleport commands and no
 rollbacks. You spawn at a random place and the rest is yours.
 
 What it is not: big. It has 20 slots on purpose, so you will actually meet the people whose base you found.
@@ -152,7 +152,7 @@ Gründer behalten ihren Tag. Danke fürs frühe Kaputtmachen.
 ```text
 <NAME> is open: a small anarchy Minecraft world (Java Edition).
 
-Hard survival, three rules, never reset. No admins, no kits, no teleports. Griefing and hacked clients
+Hard survival, three rules, never reset. No kits, no teleports. Griefing and hacked clients
 are allowed. The server drops loot at random places and tells everyone where: go and get it, or wait
 for whoever does.
 
@@ -205,7 +205,7 @@ Send me your Minecraft name and I'll put you on the whitelist. It is still rough
 
 1. Name, address with a copy button, "Java Edition, free, paid account required".
 2. The three rules, as above.
-3. What the server does not have: operators, kits, teleports, resets, rollbacks.
+3. What the server does not have: operator rights for players (the owner is the only operator), kits, teleports, resets, rollbacks.
 4. Supporter extras and what is never sold (the design's list), with the store link once it exists.
 5. The monthly cost report.
 6. Footer: imprint, privacy policy, terms (including parental consent for minors), the report address,
