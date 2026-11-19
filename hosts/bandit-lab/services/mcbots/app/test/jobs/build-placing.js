@@ -59,6 +59,10 @@ module.exports = async () => {
         assert.strictEqual(B.breakOut({x: 0, y: 5, z: 0}, (x) => x !== 1, {x: 20, z: 0}), null, 'one side shut, three open: it walks round');
         assert.strictEqual(B.breakOut({x: 0, y: 5, z: 0}, open, {x: 20, z: 0}, () => false), null, 'walled in, but the wall is not the build: it stays');
         assert.deepStrictEqual(B.breakOut({x: 0, y: 5, z: 0}, open, {x: 20, z: 0}, (c) => c.x === 1), [{x: 1, y: 6, z: 0}, {x: 1, y: 5, z: 0}], 'the west wall is foreign, the east one ours');
+        // R4: a room wider than 7 inside the site is still shut; only free cells outside the site lead out (audit 2026-11-19).
+        const room = (x, y, z) => (Math.abs(x) <= 4 && Math.abs(z) <= 4) || x >= 6, site = (x, z) => x >= -10 && x <= 10 && Math.abs(z) <= 10;
+        assert.deepStrictEqual(B.breakOut({x: 4, y: 5, z: 0}, room, {x: 20, z: 0}, () => true, 3, site), [{x: 5, y: 6, z: 0}, {x: 5, y: 5, z: 0}], 'a 9-wide room in the site: it breaks out');
+        assert.strictEqual(B.breakOut({x: 4, y: 5, z: 0}, room, {x: 20, z: 0}, () => true, 3, (x) => x <= 0), null, 'the room reaches past the site: a way round');
       }
       {
         // A chest that stays shut is tried once more from next to it, then passed over: it ended a whole produce job (sandbox 2026-11-05).

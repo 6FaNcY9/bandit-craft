@@ -383,12 +383,13 @@ function roomKeep(items, open, uses, short, support) {
 // bot50 stood in the apse's light slot as the wall rose, and all that was left was "could not reach" (sandbox 2026-11-04).
 // Only when walled in (the free cells round the feet end within max), and only through cells `may` allows: a bot in
 // open ground beside a wall or a chest dug through it after 5 failed walks (audit BUILD-2, 2026-11-19).
-function breakOut(feet, open, towards, may = () => true, max = 3) {
+// A free cell past max leads out only outside the site (`inside`): a room wider than 7 in the build is still shut (audit R4).
+function breakOut(feet, open, towards, may = () => true, max = 3, inside = () => false) {
   const free = (x, z) => open(x, feet.y, z) && open(x, feet.y + 1, z);
   const seen = new Set([`${feet.x},${feet.z}`]), todo = [[feet.x, feet.z]];
   while (todo.length) {
     const [x, z] = todo.pop();
-    if (Math.max(Math.abs(x - feet.x), Math.abs(z - feet.z)) > max) return null; // a way round
+    if (Math.max(Math.abs(x - feet.x), Math.abs(z - feet.z)) > max && !inside(x, z)) return null; // a way round
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const k = `${x + dx},${z + dz}`;
       if (!seen.has(k) && free(x + dx, z + dz)) { seen.add(k); todo.push([x + dx, z + dz]); }
@@ -1481,7 +1482,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
           if (sameSpot >= 4) {
             const nameAt = (c) => stateAt(c.x, c.y, c.z)?.name ?? 'stone';
             const way = breakOut(feet, (x, y, z) => free(nameAt({x, y, z})), {x: (lo.x + hi.x) / 2, z: (lo.z + hi.z) / 2},
-              (c) => free(nameAt(c)) || (inSite(c) && plan.cells.has(keyOf(c)) && !CONTAINER.test(nameAt(c)) && !ATTACHED.test(nameAt(c))));
+              (c) => free(nameAt(c)) || (inSite(c) && plan.cells.has(keyOf(c)) && !CONTAINER.test(nameAt(c)) && !ATTACHED.test(nameAt(c))), 3, (x, z) => inSite({x, z}));
             if (way) {
               r.emit('info', `walled in at ${feet.x} ${feet.y} ${feet.z}: breaking out through ${way.length} blocks, they go back later`);
               for (const c of way) {
