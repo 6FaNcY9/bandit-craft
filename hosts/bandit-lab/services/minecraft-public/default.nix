@@ -1,6 +1,6 @@
 # The public anarchy world, phase 1 (docs/specs/2026-11-10-public-anarchy-world.md): the INSIDE of the
 # `mc-public` container that bandit-nix defines (its hosts/bandit-lab/services/mc-public). One Velocity
-# (0.0.0.0:25565; the container's firewall admits its own tailscale0 only) in front of one Paper
+# (0.0.0.0:25565; the container's firewall admits its veth only, the host's tunnel agent) in front of one Paper
 # (127.0.0.1:25567). Nothing is shared with the private stack (../minecraft/nix-minecraft.nix): own data
 # directory, own forwarding secret (generated below; never the private minecraft-servers.env), no RCON,
 # no operators but the owner, premium accounts only, no VeloAuth and no BotGate.

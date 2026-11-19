@@ -365,6 +365,12 @@ bandit-nix's relaxed `ci/lab-mc-public.nix` assert; Paper restarts and disconnec
 the launch texts' conditions (`PUBLIC-LAUNCH.md`, "When to post what") hold, the legal pages are reachable
 from the listing, and the report address is read.
 
+The same launch ships bandit-nix's removal of the box's own tailnet node (security review 2026-11-19, M4): no
+`services.tailscale`, no `tailscale0` port, no `/dev/net/tun`, no auth key in the box. Owner, after that
+deploy, in the Tailscale admin console: delete the `mc-public` machine and every grant that names
+`tag:mc-public` (the testers' direct access); then remove `mc-public-tailscale-authkey` from bandit-nix
+`secrets/lab.yaml` together with its `sops.secrets` line. Everyone, testers and owner, joins through the tunnel.
+
 ## Turn it off
 
 - Pause, lab: `sudo systemctl stop container@mc-public`. It returns at the next boot or the next deploy
