@@ -12,8 +12,8 @@ Every claim below is taken from `docs/specs/2026-11-10-public-anarchy-world.md` 
 | Placeholder | Value | State |
 | --- | --- | --- |
 | Discord | https://discord.gg/gztQRPwkvj | permanent invite to `#regeln-rules`, created 2026-11-11, never expires |
-| `<DATUM>` / `<DATE>` | opening day and time | open; set `LAUNCH_AT` in the bot's module at the same time |
-| `<ADRESSE>` / `<ADDRESS>` | the public address | only in the texts marked "from the opening on" |
+| `<DATUM>` / `<DATE>` | Sa 5. Dezember 2026, 18:00 (Wien) / Sat 5 December 2026, 18:00 CET | set 2026-11-19 with `LAUNCH_AT` (branch launch/start-time) |
+| `<ADRESSE>` / `<ADDRESS>` | bandit.atmosphaere.at | filled in; only in the texts marked "from the opening on" |
 | Version | Java 26.2 on 2026-11-11 | check against `#server-status` on the day |
 
 Before the opening use only the **teaser** texts: they send people to Discord and never show the address
@@ -101,7 +101,7 @@ Not an official Minecraft product. Not approved by or associated with Mojang or 
 ```
 Bandit Anarchy: Anarchie ohne Reset. Eine Welt, für immer.
 
-Adresse: <ADRESSE>   |   Java Edition   |   Discord: https://discord.gg/gztQRPwkvj
+Adresse: bandit.atmosphaere.at   |   Java Edition   |   Discord: https://discord.gg/gztQRPwkvj
 
 WAS DICH ERWARTET
 - Fast alles ist erlaubt: Griefen, Fallen, Hack-Clients. Keine Rollbacks.
@@ -134,7 +134,7 @@ Kein offizielles Minecraft-Produkt. Nicht von Mojang oder Microsoft genehmigt od
 ```
 Bandit Anarchy: anarchy without resets. One world, forever.
 
-Address: <ADDRESS>   |   Java Edition   |   Discord: https://discord.gg/gztQRPwkvj
+Address: bandit.atmosphaere.at   |   Java Edition   |   Discord: https://discord.gg/gztQRPwkvj
 
 WHAT TO EXPECT
 - Almost anything goes: griefing, traps, hacked clients. No rollbacks.

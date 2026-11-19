@@ -28,7 +28,7 @@ in {
       MC_ADDRESS = "bandit.atmosphaere.at";
       # The public opening in unix seconds (`date -d '2026-11-28 18:00' +%s`). Empty: the texts say "soon" and show
       # no countdown. From this moment on Discord shows the address, so take the whitelist off by then.
-      LAUNCH_AT = "";
+      LAUNCH_AT = "1796490000"; # Sat 2026-12-05 18:00 Europe/Vienna (17:00 UTC)
       # The hub's dashboard port on the host's loopback. The bot's token opens only /api/remote/ there.
       # The chat bridge application's id (public, not a secret): that bot is denied #chat and the other open channels
       # (app/layout.js). Discord takes that denial for a bot that is not in the guild yet and drops it without an

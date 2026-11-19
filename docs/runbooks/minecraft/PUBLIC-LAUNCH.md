@@ -1,8 +1,8 @@
 # Public world: launch texts
 
 Ready-to-post texts for the public anarchy world (`docs/specs/2026-11-10-public-anarchy-world.md`).
-Nothing here is posted yet. Replace `<NAME>`, `<ADDRESS>`, `<DISCORD>`, `<SITE>` and `<REPORT-MAIL>`
-before use; the name and the domain are the owner's decision and still open.
+Nothing here is posted yet. Filled in 2026-11-19: name, address, Discord invite and report mail.
+Still open: `<SITE>`, where the legal pages are published (the owner's decision).
 
 ## When to post what
 
@@ -14,7 +14,7 @@ Do not post before all of these hold:
 
 - the relay address answers and shows real client addresses in the log (phase 2);
 - a restore drill passed;
-- the imprint, privacy policy and terms are on the site, and a named adult reads `<REPORT-MAIL>`;
+- the imprint, privacy policy and terms are on the site, and a named adult reads `help@atmosphaere.at`;
 - the store, if it is linked, runs on a registered business and an adult Tebex account.
 
 ## Claims: only what the server enforces
@@ -41,7 +41,7 @@ text first. A hidden exception to an advertised rule is not something these text
 ## The rules (site, Discord, listing)
 
 ```text
-<NAME> has three rules.
+Bandit Anarchy has three rules.
 
 1. No illegal content, no threats, no doxxing.
 2. No crashing or lagging the server.
@@ -50,7 +50,7 @@ text first. A hidden exception to an advertised rule is not something these text
 Everything else is allowed. Griefing, raiding, stealing and hacked clients are part of the game.
 The server runs events by itself (supply drops, bosses, ruins, meteors, storms, blood nights) at random
 places, announced to everyone. Nobody can start, buy or steer one, and their loot is vanilla.
-Chat is not anarchy: Mojang's chat reporting is on, and reports to <REPORT-MAIL> are answered within 48 hours.
+Chat is not anarchy: Mojang's chat reporting is on, and reports to help@atmosphaere.at are answered within 48 hours.
 Illegal content is removed once reported, in chat and in the world. That is the only thing the operator
 ever changes in the world.
 ```
@@ -66,7 +66,7 @@ Anarchy survival. No resets, no admins, no kits, no /home. Hard mode, hacked cli
 Long:
 
 ```text
-<NAME> is a small anarchy survival world for Minecraft: Java Edition.
+Bandit Anarchy is a small anarchy survival world for Minecraft: Java Edition.
 
 One overworld, nether and end, 10,000 x 10,000 blocks, generated once and never reset. You spawn somewhere
 random, with nothing. What you build stands until someone finds it.
@@ -84,8 +84,8 @@ Three rules: nothing illegal, no crashing the server, no advertising. That is th
 Free to play with a paid Java account. Supporters get a prefix and a name colour, nothing that helps in a
 fight.
 
-Address: <ADDRESS>
-Discord: <DISCORD>
+Address: bandit.atmosphaere.at
+Discord: https://discord.gg/gztQRPwkvj
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
 ```
@@ -97,7 +97,7 @@ Tags: `anarchy`, `survival`, `vanilla`, `no-reset`, `hard`.
 Title:
 
 ```text
-<NAME> [Anarchy] [Vanilla] {Java} {No resets} {No admins} {20 slots}
+Bandit Anarchy [Anarchy] [Vanilla] {Java} {No resets} {No admins} {20 slots}
 ```
 
 Body:
@@ -114,8 +114,8 @@ What it is not: big. It has 20 slots on purpose, so you will actually meet the p
 Running costs and what supporters paid are published every month. Supporter ranks are a prefix and a
 colour, nothing else.
 
-Address: <ADDRESS>
-Discord: <DISCORD>
+Address: bandit.atmosphaere.at
+Discord: https://discord.gg/gztQRPwkvj
 Rules and legal: <SITE>
 ```
 
@@ -126,9 +126,9 @@ Read each subreddit's posting rules first (title format, repost interval); they 
 English:
 
 ```text
-@everyone <NAME> is open.
+@everyone Bandit Anarchy is open.
 
-Address: <ADDRESS> (Java Edition, paid account)
+Address: bandit.atmosphaere.at (Java Edition, paid account)
 The whitelist is off. The world is the same one the testers played: nothing was reset and nothing will be.
 
 Three rules, pinned in #rules. Everything else is allowed.
@@ -138,9 +138,9 @@ Founders keep their tag. Thank you for breaking things early.
 German:
 
 ```text
-@everyone <NAME> ist offen.
+@everyone Bandit Anarchy ist offen.
 
-Adresse: <ADDRESS> (Java Edition, gekauftes Konto)
+Adresse: bandit.atmosphaere.at (Java Edition, gekauftes Konto)
 Die Whitelist ist aus. Es ist dieselbe Welt wie in der Testphase: Nichts wurde zurückgesetzt, und das bleibt so.
 
 Drei Regeln, angepinnt in #regeln. Alles andere ist erlaubt.
@@ -150,14 +150,14 @@ Gründer behalten ihren Tag. Danke fürs frühe Kaputtmachen.
 ## Telegram (channel or group post, opening day)
 
 ```text
-<NAME> is open: a small anarchy Minecraft world (Java Edition).
+Bandit Anarchy is open: a small anarchy Minecraft world (Java Edition).
 
 Hard survival, three rules, never reset. No admins, no kits, no teleports. Griefing and hacked clients
 are allowed. The server drops loot at random places and tells everyone where: go and get it, or wait
 for whoever does.
 
 Free with a paid Java account, 20 slots.
-Address: <ADDRESS>
+Address: bandit.atmosphaere.at
 Rules and legal: <SITE>
 ```
 
@@ -166,7 +166,7 @@ Rules and legal: <SITE>
 ```text
 Nobody is coming to save your base.
 
-<NAME>: anarchy Minecraft, Java Edition. One world, 10,000 x 10,000 blocks, never reset. Hard mode,
+Bandit Anarchy: anarchy Minecraft, Java Edition. One world, 10,000 x 10,000 blocks, never reset. Hard mode,
 three rules, no admins. The server drops loot somewhere and announces the coordinates. What happens
 there is up to whoever shows up.
 
@@ -186,7 +186,7 @@ min at X ... Z ...", a cut to the run across the map, the chest, and whoever is 
 End on the address as text.
 
 ```text
-The server tells everyone where the loot is. That's the problem. <NAME>, anarchy Minecraft, free,
+The server tells everyone where the loot is. That's the problem. Bandit Anarchy, anarchy Minecraft, free,
 Java Edition. #minecraft #minecraftserver #anarchy #minecraftjava
 ```
 

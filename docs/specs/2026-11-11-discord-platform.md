@@ -83,7 +83,7 @@ here.
    blockers are done; the texts keep saying "soon" meanwhile, because a moved date costs more trust than
    a late announcement. Blockers: the public address answers a status ping (it did not on 2026-11-11), a
    tester round with real players, the restore drill, the legal pages, the whitelist off at the opening.
-   To announce: `LAUNCH_AT = "1796493600"` in `hosts/bandit-lab/services/discord-admin/default.nix`,
+   To announce: `LAUNCH_AT = "1796490000"` (17:00 UTC; 1796493600 was 19:00 Vienna) in `hosts/bandit-lab/services/discord-admin/default.nix`,
    `LAUNCH = Date.UTC(2026, 11, 5, 17, 0)` in `docs/marketing/teaser/index.html` (republish it), the
    date into `docs/marketing/2026-11-11-launch-texts.md`, then deploy. Posts: teaser one to two weeks
    before, a reminder about 24 hours before, server-list entries with the address only at the opening.
