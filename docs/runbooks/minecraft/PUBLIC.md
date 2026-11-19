@@ -129,8 +129,9 @@ sudo journalctl -M mc-public -u minecraft-server-paper -n 5
 
 The whitelist lives in `/srv/mc-public/data/paper/whitelist.json`; Nix writes none. Mute and ban are
 SModeration's console commands (`docs/runbooks/minecraft/ADMIN.md` links its reference), or vanilla
-`mcp ban <Name> <reason>` and `mcp pardon <Name>`. Never `op` anyone else: `ops.json` is rewritten from Nix on every start (the owner only) and
-the contract check allows no other operator. The owner's kit: `/function bev:kit` in the game.
+`mcp ban <Name> <reason>` and `mcp pardon <Name>`. Nobody holds op: `ops.json` is rewritten empty from Nix on every start and the contract check
+allows no operator. For admin work in the game: `mcp op <Name>`, `mcp deop <Name>` when done (a restart
+removes it anyway). There is no admin kit.
 
 ## World border and pre-generation
 
