@@ -1218,6 +1218,9 @@ const pillars = require('./pillars');
 const PILLAR_JOBS = new Set(['chop', 'shift', 'treefarm']); // jobs whose pillars are dug back down
 const PILLAR_BLOCKS = ['cobblestone', 'cobbled_deepslate', 'dirt', 'netherrack', 'andesite', 'diorite', 'granite', 'tuff', 'stone', 'deepslate'];
 
+const MAX_DROP = 3; // the deepest drop a walk takes (fall damage starts below it); world-query probe reads it
+const LOOK_REACH = 4; // a dig walks until the block is in sight within this (digAt); world-query probe reads it
+
 function safeMovements(bot, areas, runner = null) {
   const mv = new Movements(bot);
   // Bots speak 26.1 to a 26.2 server through ViaBackwards. On 2026-10-08 sprint, parkour and diagonals gave 277
@@ -1230,7 +1233,7 @@ function safeMovements(bot, areas, runner = null) {
   // surface full of cobblestone and dirt (857 junk blocks round the base, 2026-10-20); Baritone weighs a placement
   // like four to five steps. Falls stop at 3, where fall damage starts.
   mv.placeCost = 4;
-  mv.maxDropDown = 3;
+  mv.maxDropDown = MAX_DROP;
   mv.getMoveDiagonal = () => {};
   mv.scafoldingBlocks = PILLAR_BLOCKS.map((n) => bot.registry.itemsByName[n]?.id).filter((id) => id !== undefined);
   const inside = (blk) => insideAreas(areas, blk.position.x, blk.position.z, blk.position.y);
@@ -2173,7 +2176,7 @@ async function digAt(r, job, pos, expect = null, {pickup = true, stay = false} =
   try {
     // GoalLookAtBlock raycasts against collision shapes: a block without one (wheat, flowers, grass) is never seen, so
     // every walk ran to the 4 s search timeout, some 20 s a cell (sandbox wheat plot, 2026-10-20).
-    const sight = block.boundingBox === 'empty' ? {} : {goal: new goals.GoalLookAtBlock(pos, bot.world, {reach: 4})};
+    const sight = block.boundingBox === 'empty' ? {} : {goal: new goals.GoalLookAtBlock(pos, bot.world, {reach: LOOK_REACH})};
     if (!stay || !withinReach(bot, pos)) await goNear(r, job, pos.x, pos.y, pos.z, 4, {...sight, doing: `walking to ${block.name} near ${at(pos)}${tally(job)}`});
   } catch (e) {
     // No spot within 4 (the last cells of a shaft layer, seen from its stair step): the server takes a dig
@@ -4932,4 +4935,4 @@ const JOBS = {
 JOBS.enchant = enchantLib.makeEnchant({nearBlock: craftingLib.nearBlock, goNear, guard, count: crafting.count,
   getMore: (r, job, item, n) => JOBS.get(r, child(job, {type: 'get', args: {item, count: n}}))});
 
-module.exports = {gearPoint, gearOwned, gearSources, MAX_QUEUE, walksBack, beyondKeep, descentStart, digSpotBack, deepSpot, noteDigSpot, dropDigSpot, noteDrowning, awayFromDrownings, DEEP_BAND, RESUME_WINDOW_MS, BACKOFF_CAP, shouldEmpty, produceStep, acquireWorld, indexChest, upkeep, wearArmour, chase, makeBlockNear, presentTypes, nearestOutside, topTargets, noPathAge, chunkKey, shiftLeash, anchorOf, backoff, care, hitsNote, waitSafe, supportStock, addSupports, projectPlaced, projectChests, projectOwner, dropDown, shaftSteps, ironIngots, storedBread, unarm, pathTool, ensureTool, toolsToMake, underBase, outOfBase, wetColumn, descentColumn, shaftWet, toBand, helpOnce, projectMaterials, nightShelter, SCHEMATIC_DIR, goNear, settledGoto, useSettledGoto, tailFrom, lightUp, lightCandidates, spawnerTorchSpot, shaftTorchDue, rimTorchDue, explore, layerOrder, stairRing, BotRunner, NAME_RE, VALIDATE, ENCHANTABLE, KEEP, keptOf, JOBS, unsafeDig, sealFluids, Cancelled, needsWood, digAt, openChest, guardDigs, safeMovements, tossJunk, NATURAL, TIDY_DIG, unpillar, clearStray, treeLog, partnerOf, depositList, chestAway};
+module.exports = {gearPoint, gearOwned, gearSources, MAX_QUEUE, walksBack, beyondKeep, descentStart, digSpotBack, deepSpot, noteDigSpot, dropDigSpot, noteDrowning, awayFromDrownings, DEEP_BAND, RESUME_WINDOW_MS, BACKOFF_CAP, shouldEmpty, produceStep, acquireWorld, indexChest, upkeep, wearArmour, chase, makeBlockNear, presentTypes, nearestOutside, topTargets, noPathAge, chunkKey, shiftLeash, anchorOf, backoff, care, hitsNote, waitSafe, supportStock, addSupports, projectPlaced, projectChests, projectOwner, dropDown, shaftSteps, ironIngots, storedBread, unarm, pathTool, ensureTool, toolsToMake, underBase, outOfBase, wetColumn, descentColumn, shaftWet, toBand, helpOnce, projectMaterials, nightShelter, SCHEMATIC_DIR, goNear, settledGoto, useSettledGoto, tailFrom, lightUp, lightCandidates, spawnerTorchSpot, shaftTorchDue, rimTorchDue, explore, layerOrder, stairRing, BotRunner, NAME_RE, VALIDATE, ENCHANTABLE, KEEP, keptOf, JOBS, unsafeDig, sealFluids, Cancelled, needsWood, digAt, openChest, guardDigs, safeMovements, tossJunk, NATURAL, TIDY_DIG, unpillar, clearStray, MAX_DROP, LOOK_REACH, treeLog, partnerOf, depositList, chestAway};
