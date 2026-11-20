@@ -3,7 +3,7 @@
 // failed on reach, not on blocks, and `check` compares blocks only (main server 2026-11-20).
 const assert = require('node:assert');
 const {probe} = require('../probe');
-const {MAX_DROP} = require('../bots');
+const {MAX_DROP} = require('../reach');
 
 // A world from a rule: (x, y, z) -> state or null (air); undefined outside the known box (|x|, |z| <= 30, y 40..120).
 const world = (rule) => (x, y, z) => (Math.abs(x) > 30 || Math.abs(z) > 30 || y < 40 || y > 120 ? undefined : rule(x, y, z));
