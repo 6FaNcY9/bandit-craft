@@ -428,6 +428,9 @@ function surplusRock(items, uses, natural) {
 const GLASS = 'glass';
 // What a dropped item falls through (no collision box): it comes to rest on the first block below with one.
 const FALL_THROUGH = /(^|_)(rail|redstone_wire|torch|button|lever|pressure_plate|sapling|tripwire)$|^(air|cave_air|light|short_grass|tall_grass|fern)$/;
+// A builder places from feet within PLACE_RANGE of the cell (GoalBeside), the lowest open layer and BAND above it
+// (makeSchematic); world-query probe reads these.
+const PLACE_RANGE = 4, BAND = 2;
 const SCAFFOLD_MAX = 32; // the highest pillar the build puts up (the sorter needs 14 for a hopper at its edge)
 const BELOW = {against: [0, -1, 0], face: [0, 1, 0], cursor: null, look: null};
 // What does not keep a chest below it shut (vanilla: only a full solid block on top does, isRedstoneConductor).
@@ -892,7 +895,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
     };
     const reach = async (t, k) => {
       const eye = bot.entity.position.offset(0, 1.62, 0);
-      if (eye.distanceTo(v(t).offset(0.5, 0.5, 0.5)) > 4.5) await goNear(r, job, t.x, t.y, t.z, 4, {goal: new GoalBeside(t, 4), doing: `walking to fill ${t.name} at ${k}`});
+      if (eye.distanceTo(v(t).offset(0.5, 0.5, 0.5)) > 4.5) await goNear(r, job, t.x, t.y, t.z, 4, {goal: new GoalBeside(t, PLACE_RANGE), doing: `walking to fill ${t.name} at ${k}`});
       guard(job);
     };
     // Dirt on the lid comes off first (a climb of the pathfinder, a support from before the lids got glass): it keeps
@@ -1201,7 +1204,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
           const h = stateAt(t.x, t.y, t.z);
           if (h && !placing.matches(t, h, {final})) low = t.y;
         }
-        const band = (t) => t.y <= low + 2;
+        const band = (t) => t.y <= low + BAND;
         for (const t of plan.targets) {
           const k = keyOf(t);
           const h = stateAt(t.x, t.y, t.z);
@@ -1426,7 +1429,7 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
           const inCell = feet.x === t.x && feet.z === t.z && (feet.y === t.y || feet.y === t.y - 1);
           const eye = bot.entity.position.offset(0, 1.62, 0);
           if (inCell || eye.distanceTo(v(t).offset(w.against[0] + 0.5, w.against[1] + 0.5, w.against[2] + 0.5)) > 4.5) {
-            await goNear(r, job, t.x, t.y, t.z, 4, {goal: new GoalBeside(t, 4), doing: `walking to place ${t.name} at ${k}`});
+            await goNear(r, job, t.x, t.y, t.z, 4, {goal: new GoalBeside(t, PLACE_RANGE), doing: `walking to place ${t.name} at ${k}`});
             noPath = 0;
           }
           guard(job);
@@ -1563,6 +1566,10 @@ module.exports = {
   MAX_BLOCKS,
   PLANTS,
   makeSchematic,
+  REPLACEABLE,
+  PLACE_RANGE,
+  BAND,
+  SCAFFOLD_MAX,
   schematicPlan,
   planCells,
   loneChests,
