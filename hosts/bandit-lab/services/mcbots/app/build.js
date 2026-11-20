@@ -6,6 +6,7 @@
 // a fake world; makeBuild() wires them to a bot like crafting.js does.
 const {Vec3} = require('vec3');
 const {insideAreas, normDim} = require('./world');
+const {REPLACEABLE, PLACE_RANGE, BAND, SCAFFOLD_MAX} = require('./reach');
 
 const MAX_BLOCKS = 75;
 // The end of a schematic run: nothing done while cells to clear are left that no way reached is a failure, not "already
@@ -20,10 +21,6 @@ const NAME_RE = /^[a-z_]{1,48}$/;
 // Plain full blocks only: no containers, gravity blocks, fluids, doors, or
 // blocks whose facing/state matters (stairs, slabs, redstone, ...).
 const REFUSED = /chest|barrel|shulker|furnace|hopper|dispenser|dropper|door|gate|bed$|sign|banner|(^|_)sand$|gravel|concrete_powder|anvil|water|lava|torch|lantern|stairs|slab|wall$|fence|pane|rail|button|lever|pressure_plate|redstone|piston|observer|repeater|comparator|scaffolding|carpet|^air$/;
-// `light`: the invisible light block cannot be dug in survival ("dig time for light is Infinity" ended the plaza's
-// sandbox build over the shaft, 2026-10-19); a block is placed straight into it.
-const REPLACEABLE = new Set(['air', 'cave_air', 'short_grass', 'tall_grass', 'grass', 'fern', 'large_fern',
-  'dandelion', 'poppy', 'snow', 'dead_bush', 'light']);
 // Plants a build may break to free a target cell (an explicit list: torches and redstone wire
 // also have hardness 0 and no collision box, and they are a player's, MC-3 review 2026-10-10).
 const PLANTS = new Set(['short_grass', 'tall_grass', 'grass', 'fern', 'large_fern', 'dead_bush', 'bush',
@@ -428,10 +425,6 @@ function surplusRock(items, uses, natural) {
 const GLASS = 'glass';
 // What a dropped item falls through (no collision box): it comes to rest on the first block below with one.
 const FALL_THROUGH = /(^|_)(rail|redstone_wire|torch|button|lever|pressure_plate|sapling|tripwire)$|^(air|cave_air|light|short_grass|tall_grass|fern)$/;
-// A builder places from feet within PLACE_RANGE of the cell (GoalBeside), the lowest open layer and BAND above it
-// (makeSchematic); world-query probe reads these.
-const PLACE_RANGE = 4, BAND = 2;
-const SCAFFOLD_MAX = 32; // the highest pillar the build puts up (the sorter needs 14 for a hopper at its edge)
 const BELOW = {against: [0, -1, 0], face: [0, 1, 0], cursor: null, look: null};
 // What does not keep a chest below it shut (vanilla: only a full solid block on top does, isRedstoneConductor).
 const OPEN_LID = /hopper|glass|slab|chest|stairs|trapdoor|fence|wall|pane|leaves|composter|lantern|torch|rail|redstone_wire|repeater|comparator|carpet|button|lever|shulker_box/;
@@ -1566,10 +1559,6 @@ module.exports = {
   MAX_BLOCKS,
   PLANTS,
   makeSchematic,
-  REPLACEABLE,
-  PLACE_RANGE,
-  BAND,
-  SCAFFOLD_MAX,
   schematicPlan,
   planCells,
   loneChests,

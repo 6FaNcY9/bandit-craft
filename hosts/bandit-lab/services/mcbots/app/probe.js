@@ -7,8 +7,7 @@
 // --from without digging or placing (step up 1, drop at most MAX_DROP, two free cells over a solid block).
 // Pure: blockAt(x, y, z) gives a state string, null for air, undefined for unknown or outside the snapshot.
 const placing = require('./placing');
-const {REPLACEABLE, PLACE_RANGE, BAND, SCAFFOLD_MAX} = require('./build');
-const {MAX_DROP, LOOK_REACH} = require('./bots');
+const {REPLACEABLE, PLACE_RANGE, BAND, SCAFFOLD_MAX, MAX_DROP, LOOK_REACH} = require('./reach');
 
 const MODEL = 'v1';
 const EYE = 1.6; // GoalLookAtBlock's entityHeight (mineflayer-pathfinder), the height digAt's sight goal uses
