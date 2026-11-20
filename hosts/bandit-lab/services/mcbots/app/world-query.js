@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
+const {probe} = require('./probe');
 
 const HUB = process.env.WORLD_HUB || 'https://bandit-lab.tail7facc9.ts.net:8445';
 const MAX_OUT = 8192, MAX_LINES = 150, MAX_CONFLICTS = 40, MAX_BOX = 2000000;
@@ -35,6 +36,12 @@ verbs
                                yellow dot = plan cell still missing.
   check plan.json              plan {"set":[[x,y,z,"block-state"]],"remove":[[x,y,z]]}, absolute coordinates,
                                against the world. Exit code 1 on any REPLACE or unknown-chunk cell, 2 on errors.
+  probe plan.json --from x y z [--json]
+                               reach model of the plan as one tight schematic order, the bot starting on the stand
+                               x y z (feet): per cell in the builder's order ok, needs-scaffold (height), drop
+                               (depth) or unreachable. Exit 1 at any problem. It never says "buildable": it lists
+                               what the model does not cover on every run. --json: {model, from, summary, first,
+                               cells:[{x,y,z,op,step,status,stand,need}], stands (count), limits}.
 
 conventions
   - Line 1: verb, inclusive ranges, size, north=up east=right step. Line 2: surface at the rect's corners
@@ -76,6 +83,8 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--help' || a === '-h') flags.help = true;
+    else if (a === '--json') flags.json = true;
+    else if (a === '--from') { flags.from = argv.slice(i + 1, i + 4); i += 3; } // probe: a stand x y z
     else if (a.startsWith('--')) { if (i + 1 >= argv.length) throw new Fail(`${a} needs a value`); flags[a.slice(2)] = argv[++i]; }
     else pos.push(a);
   }
@@ -577,9 +586,36 @@ async function check(pos) {
   return {text: out.join('\n') + '\n', exit: r.replace.length || r.unknown.length ? 1 : 0};
 }
 
+// ---- probe ----
+
+const PROBE_PAD = 12, PROBE_DOWN = 16, PROBE_UP = 8; // the snapshot around plan and stand; outside it nothing is walkable
+const MAX_PROBLEMS = 30;
+const needText = (c) => (c.need?.height ? ` height ${c.need.height}` : c.need?.depth ? ` depth ${c.need.depth}` : '');
+function probeText(r, file) {
+  const bad = r.cells.filter((c) => c.status !== 'ok');
+  return [`probe ${file} from ${r.from.join(' ')} model ${r.model}`,
+    `cells ${r.cells.length}: ${Object.entries(r.summary).map(([k, n]) => `${n} ${k}`).join(', ')}`,
+    ...(r.first ? [`first problem: step ${r.first.step} ${r.first.op} ${r.first.x} ${r.first.y} ${r.first.z} ${r.first.status}${needText(r.first)}`,
+      `problems (step op x y z status): ${bad.length}${bad.length > MAX_PROBLEMS ? `, first ${MAX_PROBLEMS}` : ''}`,
+      ...bad.slice(0, MAX_PROBLEMS).map((c) => `  ${c.step} ${c.op} ${c.x} ${c.y} ${c.z} ${c.status}${needText(c)}`)] : [`no reach problem found in model ${r.model}`]),
+    `not covered: ${r.limits.join('; ')}`].join('\n') + '\n';
+}
+async function probeVerb(pos, flags) {
+  const from = (flags.from || []).map(Number);
+  if (pos.length !== 1 || from.length !== 3 || !from.every(Number.isInteger)) throw new Fail('usage: probe plan.json --from x y z [--json]');
+  const plan = readPlan(pos[0]), b = boxOf([...plan.set, ...plan.remove, from]);
+  const box = {x1: b.x1 - PROBE_PAD, y1: b.y1 - PROBE_DOWN, z1: b.z1 - PROBE_PAD, x2: b.x2 + PROBE_PAD, y2: b.y2 + PROBE_UP, z2: b.z2 + PROBE_PAD};
+  const bb = await blockBox(box.x1, box.y1, box.z1, box.x2, box.y2, box.z2);
+  const inBox = (x, y, z) => x >= box.x1 && x <= box.x2 && y >= box.y1 && y <= box.y2 && z >= box.z1 && z <= box.z2 && bb.st(x, z) === 'known';
+  let r;
+  try { r = probe((x, y, z) => (inBox(x, y, z) ? bb.at(x, y, z) : undefined), plan, from); } catch (e) { throw new Fail(e.message); }
+  const text = flags.json ? JSON.stringify({...r, stands: r.stands.length}) + '\n' : probeText(r, pos[0]);
+  return {text, exit: r.first ? 1 : 0};
+}
+
 // ---- main ----
 
-const VERBS = {map, cut, cells, info, png, check};
+const VERBS = {map, cut, cells, info, png, check, probe: probeVerb};
 const AXES = {map: [[0, 2], [1, 3]], info: [[0, 2], [1, 3]], png: [[0, 2], [1, 3]], cut: [[0, 3], [1, 4], [2, 5]], cells: [[0, 3], [1, 4], [2, 5]]};
 // The same command with each free axis shrunk so the output should fit.
 function shrink(verb, pos, bytes) {
@@ -609,4 +645,4 @@ if (require.main === module) {
 }
 
 module.exports = {parseArgs, notFull, sameState, glyphs, tally, legend, grid, line1, cornersText, mapCells, renderMap, renderCut,
-  cellLines, siteList, readSites, edgeDistance, encodePng, drawMap, comparePlan, readPlan, shrink, PROJECT_RE, MAX_OUT, Fail};
+  cellLines, siteList, readSites, edgeDistance, encodePng, drawMap, comparePlan, readPlan, probeText, shrink, PROJECT_RE, MAX_OUT, Fail};

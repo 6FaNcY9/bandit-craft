@@ -14,6 +14,18 @@ assert.ok(!wq.sameState('minecraft:oak_stairs[facing=west,half=bottom]', 'minecr
 
 // args: negative numbers are values, not flags
 assert.deepStrictEqual(wq.parseArgs(['map', '-300', '-40', '-269', '-9', '--step', '2']), {pos: ['map', '-300', '-40', '-269', '-9'], flags: {step: '2'}});
+// probe: --from takes three numbers, --json none
+assert.deepStrictEqual(wq.parseArgs(['probe', 'p.json', '--from', '-288', '31', '-221', '--json']), {pos: ['probe', 'p.json'], flags: {from: ['-288', '31', '-221'], json: true}});
+// probe text: the first problem, and the limits on every run, never "buildable"
+{
+  const r = {model: 'v1', from: [0, 64, 0], summary: {ok: 1, unreachable: 1}, first: {x: 5, y: 64, z: 0, op: 'remove', step: 2, status: 'unreachable', stand: null, need: null},
+    cells: [{x: 1, y: 64, z: 0, op: 'set', step: 1, status: 'ok', stand: [0, 64, 0], need: null}, {x: 5, y: 64, z: 0, op: 'remove', step: 2, status: 'unreachable', stand: null, need: null}], stands: [[0, 64, 0]], limits: ['mobs']};
+  const t = wq.probeText(r, 'p.json');
+  assert.match(t, /first problem: step 2 remove 5 64 0 unreachable/);
+  assert.match(t, /not covered: mobs/);
+  assert.doesNotMatch(t, /buildable/);
+  assert.match(wq.probeText({...r, summary: {ok: 2}, first: null, cells: [r.cells[0]]}, 'p.json'), /no reach problem found in model v1\n[^]*not covered: mobs/);
+}
 
 // glyphs: one per full state; a fixed glyph goes to the most common matching state, the next state gets a letter
 const stats = new Map();
