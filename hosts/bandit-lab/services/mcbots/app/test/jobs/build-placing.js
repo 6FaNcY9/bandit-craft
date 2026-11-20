@@ -455,6 +455,47 @@ module.exports = async () => {
     assert.ok(never.left && /no progress .*0,64,0/.test(never.end), `a cell that never comes out fails the job, naming it (${never.end})`);
     fs.rmSync(dir, {recursive: true, force: true});
   }
+  { // K25: a tight mixed plan is complete only when its air cells above the set cells are clear too: stair slice
+    // unten-03 "finished" with 3 cobblestone cells left at y 34, its set cells ending at y 33 (main server 2026-11-20)
+    const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), nbt = require('prismarine-nbt'), {gzipSync} = require('node:zlib');
+    const {Vec3} = require('vec3');
+    const str = (value) => ({type: 'string', value});
+    const palette = Array.from({length: 32}, () => ({Name: str('minecraft:stone')}));
+    for (const [i, name] of ['air', 'cave_air', 'void_air', 'structure_void'].entries()) palette[i].Name.value = `minecraft:${name}`;
+    palette[5] = {Name: str('minecraft:cobblestone')};
+    const xyz = (p) => ({type: 'compound', value: Object.fromEntries(Object.entries(p).map(([k, value]) => [k, {type: 'int', value}]))});
+    const packed = 5n | (0n << 5n); // cobblestone at y 0, air at y 1
+    const region = {type: 'compound', value: {Position: xyz({x: 0, y: 0, z: 0}), Size: xyz({x: 1, y: 2, z: 1}),
+      BlockStatePalette: {type: 'list', value: {type: 'compound', value: palette}}, BlockStates: {type: 'longArray', value: [[0, Number(packed)]]}}};
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcbots-mixed-'));
+    fs.writeFileSync(path.join(dir, 'step.litematic'), gzipSync(nbt.writeUncompressed({type: 'compound', name: '',
+      value: {Metadata: {type: 'compound', value: {Name: str('step')}}, Regions: {type: 'compound', value: {r: region}}}})));
+    const item = (id) => ({id, stackSize: 64});
+    const noop = async () => {};
+    const world = new Map([['0,64,0', 'cobblestone'], ['0,65,0', 'cobblestone']]);
+    const at = (p) => world.get(`${p.x},${p.y},${p.z}`) ?? (p.y <= 63 ? 'stone' : 'air');
+    const on = {};
+    const job = {cancelled: false, args: {file: 'step.litematic', origin: {x: 0, y: 64, z: 0}, chests: [], tight: true}};
+    const bot = {game: {dimension: 'overworld'}, on(e, f) { on[e] = f; }, removeListener() {}, setControlState() {}, look: noop, waitForTicks: noop, equip: noop, tossStack: noop, activateBlock: noop, entities: {}, entity: {position: new Vec3(2.5, 64, 0.5), yaw: 0, pitch: 0},
+      inventory: {items: () => [], emptySlotCount: () => 36},
+      registry: {itemsByName: {stone: item(1), cobblestone: item(2), dirt: item(3), glass: item(4)}, blocksByName: {}},
+      pathfinder: {searchRadius: 100, movements: {exclusionAreasBreak: [], exclusionAreasPlace: [], scafoldingBlocks: [], blocksToAvoid: new Set()}},
+      blockAt: (p) => ({name: at(p), position: p, getProperties: () => ({}), boundingBox: at(p) === 'air' ? 'empty' : 'block', shapes: []})};
+    const dug = [];
+    const run = async (digAt, waitMs) => {
+      const schematic = require('../../build').makeSchematic({goNear: async () => {}, guard: (j) => { if (j.cancelled) throw new Error('stopped'); },
+        sleep: (ms) => new Promise((res) => setTimeout(res, Math.min(ms, 5))), goals: {GoalNear: class {}}, digAt, deposit: async () => {}, natural: /^(grass_block|dirt)$/, dir, waitMs});
+      const j = {...job, t: {}};
+      const end = await Promise.race([schematic({bot, name: 'b', protectedAreas: [], emit() {}, conflict() {}}, j).then(() => 'finished', (e) => e.message), new Promise((res) => setTimeout(() => res('hung'), 9000))]);
+      j.cancelled = true;
+      return {end, noop: !!j.noop};
+    };
+    const stuck = await run(async () => { throw new Error('could not reach 0 65 0: no path'); }, 300);
+    assert.match(stuck.end, /no progress .*0,65,0/, `an air cell it cannot clear fails the job, naming it, never "finished" (${stuck.end})`);
+    const done = await run(async (rr, jj, p) => { dug.push(`${p.x},${p.y},${p.z}`); world.delete(`${p.x},${p.y},${p.z}`); on.blockUpdate?.(null, {position: p}); return true; });
+    fs.rmSync(dir, {recursive: true, force: true});
+    assert.deepStrictEqual({...done, dug}, {end: 'finished', dug: ['0,65,0'], noop: false}, 'the re-run digs the air cell over the set cells before the end');
+  }
   { // BUILD-4: a floating cell's dirt pillar comes out all the way down, also below the cell under the site (audit 2026-11-19)
     const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), nbt = require('prismarine-nbt'), {gzipSync} = require('node:zlib');
     const {Vec3} = require('vec3');

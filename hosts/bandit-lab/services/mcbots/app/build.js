@@ -614,6 +614,10 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
     // Zones keep their height: highway route1 leg 4 runs at y56-59 under the iron hall's y60-64 (2026-10-19).
     for (const t of plan.targets) if (insideAreas(r.protectedAreas, t.x, t.z, t.y)) throw new Error(`${t.x} ${t.y} ${t.z} is inside a protected area`);
     const {lo, hi} = plan;
+    // A tight build's air cells are cleared wherever they lie: lo/hi span the set cells only, and stair slice unten-03
+    // "finished" with 3 cobblestone cells left at y 34 over set cells ending at y 33 (K25, main server 2026-11-20).
+    const clo = {...lo}, chi = {...hi};
+    if (job.args.tight) for (const k of plan.air) k.split(',').map(Number).forEach((n, i) => { const ax = 'xyz'[i]; clo[ax] = Math.min(clo[ax], n); chi[ax] = Math.max(chi[ax], n); });
     // confine (Misa's "bau"): the whole build, air included, lies in an area that names this bot (misa.js)
     const bad = job.args.confine && require('./misa').boxRule(r.allAreas, r.name, {x1: lo.x, y1: lo.y, z1: lo.z, x2: hi.x, y2: hi.y, z2: hi.z});
     if (bad) throw new Error(bad);
@@ -1084,13 +1088,13 @@ function makeSchematic({goNear, guard, sleep, goals, digAt, deposit, natural, di
         stuck.clear();
         const me = bot.entity.position;
         // Under the site only pillars come out, and a pillar reaches down to SCAFFOLD_MAX below its cell (BUILD-4).
-        for (let y = hi.y; y >= (allPlaced ? lo.y - SCAFFOLD_MAX : lo.y - 1) && !clear; y--) {
+        for (let y = chi.y; y >= (allPlaced ? lo.y - SCAFFOLD_MAX : clo.y - 1) && !clear; y--) {
           let best = Infinity;
-          for (let z = lo.z - 1; z <= hi.z + 1; z++) {
-            for (let x = lo.x - 1; x <= hi.x + 1; x++) {
+          for (let z = clo.z - 1; z <= chi.z + 1; z++) {
+            for (let x = clo.x - 1; x <= chi.x + 1; x++) {
               const k = `${x},${y},${z}`;
               // Next to the site and under it only the build's own supports come out, at the end.
-              if ((!inSite({x, z}) || y < lo.y) && !(allPlaced && pillars.has(k))) continue;
+              if ((x < clo.x || x > chi.x || z < clo.z || z > chi.z || y < clo.y) && !(allPlaced && pillars.has(k))) continue;
               const h = stateAt(x, y, z);
               if (!h || free(h.name) || (plan.leave.has(k) && !allPlaced && !idle)) continue;
               const t = plan.byKey.get(k);
