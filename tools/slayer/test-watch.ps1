@@ -7,7 +7,7 @@ $tokens = $null
 $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'watch.ps1'), [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw $errors[0] }
-foreach ($name in @('Listeners', 'Servers', 'PickMode', 'ServerMode', 'Packets')) {
+foreach ($name in @('Listeners', 'Servers', 'PickMode', 'ServerMode', 'Packets', 'HeatProfile', 'MouseIdle', 'IdleNow')) {
     $definition = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
     . ([scriptblock]::Create($definition.Extent.Text))
 }
@@ -18,7 +18,7 @@ function ConvertFrom-Json {
     param([Parameter(ValueFromPipeline)]$InputObject)
     process {
         $record = Microsoft.PowerShell.Utility\ConvertFrom-Json $InputObject
-        $record.CreationDate = ([datetime]$record.CreationDate).ToString('o')
+        if ($record.CreationDate) { $record.CreationDate = ([datetime]$record.CreationDate).ToString('o') }
         $record
     }
 }
@@ -81,6 +81,22 @@ try {
     Assert ((Packets 0.9 79 60 $t0.AddHours(6.2) $cfg) -eq 0.9) 'Default: back at work'
     Assert ((Packets 0.9 $null $null $t0.AddHours(7) $cfg) -eq 0.9) 'Default: no sensor, no guard'
     'PASS: heat profiles (albert: 15 min packets, quiet fans, rest until cool; slayer: on until 90 C)'
+    # albert's idleSource "mouse": only cursor movement counts; a fresh watcher counts as just moved
+    $script:cursor = $null; $script:moved = $null
+    Assert ((MouseIdle '{X=5,Y=5}' $t0) -eq 0) 'A fresh watcher starts at idle 0'
+    Assert ((MouseIdle '{X=5,Y=5}' $t0.AddSeconds(400)) -eq 400) 'A still cursor counts up (keys do not reset it)'
+    Assert ((MouseIdle '{X=6,Y=5}' $t0.AddSeconds(415)) -eq 0) 'A moved cursor resets idle'
+    Assert ((MouseIdle '{X=6,Y=5}' $t0.AddSeconds(535)) -eq 120) 'Idle counts from the last move'
+    Add-Type 'public static class BanditWindow { public static uint IdleSeconds() { return 42; } }'
+    $profileFile = Join-Path $env:TEMP "bandit-profile-test-$PID.json"
+    Assert ((IdleNow (HeatProfile)) -eq 42) 'No profile file: keyboard and mouse idle as before'
+    '{"packetMinutes": 15, "quietFan": 30, "maxTemp": 75, "resumeTemp": 50}' | Set-Content $profileFile
+    Assert ((IdleNow (HeatProfile)) -eq 42) 'Profile without idleSource: keyboard and mouse idle as before'
+    '{"packetMinutes": 15, "quietFan": 30, "maxTemp": 75, "resumeTemp": 50, "idleSource": "mouse"}' | Set-Content $profileFile
+    $cfg = HeatProfile
+    Assert ($cfg.idleSource -eq 'mouse' -and $cfg.packetMinutes -eq 15) 'idleSource is read next to the heat fields'
+    'PASS: idle source (mouse only on albert, input idle by default)'
 } finally {
     Remove-Item $pidFile -ErrorAction SilentlyContinue
+    if ($profileFile) { Remove-Item $profileFile -ErrorAction SilentlyContinue }
 }

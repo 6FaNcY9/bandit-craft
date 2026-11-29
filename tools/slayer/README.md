@@ -167,6 +167,9 @@ films next to it, gets short runs with quiet fans:
 packets of at most 15 min; while the fans are above 30 % the share shrinks (so the GPU runs
 a little warmer but quiet); after a packet, or at 75 °C, it rests until 50 °C. Under a
 profile file a missing temperature reading (`nvidia-smi`) means no work.
+`"idleSource": "mouse"` in the same file (albert) makes only cursor movement count as use, not
+keys or clicks; `idle` then counts from the last move and is 0 when the watcher starts.
+`deploy-mouse-idle.sh` copies the watcher to albert, sets the key and restarts the watcher.
 
 ## Lab integration
 

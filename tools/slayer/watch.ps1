@@ -91,8 +91,23 @@ function HeatProfile {
         $c = Get-Content $profileFile -Raw | ConvertFrom-Json
         foreach ($k in 'packetMinutes', 'quietFan', 'maxTemp', 'resumeTemp') { if ($c.$k -is [ValueType]) { $cfg[$k] = [double]$c.$k } }
         $cfg.strict = $true
+        $cfg.idleSource = $c.idleSource
     }
     return $cfg
+}
+# "idleSource": "mouse" in gpu-profile.json (albert, owner 2026-11-29): only cursor movement means someone is
+# at the PC, keys do not. Idle counts from the last change of the cursor position; a fresh watcher counts as
+# just moved, so a restart never hands a used PC to the lab at once.
+# shortcut: clicks and scrolling without movement do not count, upgrade to a raw-input mouse hook if that misleads.
+$script:cursor = $null; $script:moved = $null
+function MouseIdle($position, [datetime]$now) {
+    if ($null -eq $script:moved -or $position -ne $script:cursor) { $script:cursor = $position; $script:moved = $now }
+    return [int][Math]::Floor(($now - $script:moved).TotalSeconds)
+}
+function IdleNow($cfg) {
+    if ($cfg.idleSource -ne 'mouse') { return [BanditWindow]::IdleSeconds() }
+    Add-Type -AssemblyName System.Windows.Forms
+    return MouseIdle "$([Windows.Forms.Cursor]::Position)" (Get-Date)
 }
 function GpuSensors {
     $t, $f = "$(& nvidia-smi --query-gpu=temperature.gpu,fan.speed --format=csv,noheader,nounits 2>$null | Select-Object -First 1)" -split '\s*,\s*'
@@ -116,12 +131,13 @@ function Packets([double]$share, $temp, $fan, [datetime]$now, $cfg) {
 function Publish {
     try {
         $others = if ($null -ne $GpuPercent) { $GpuPercent } else { GpuUse @(LlamaPids) }
-        $idle = if ($TestPort) { 0 } else { [BanditWindow]::IdleSeconds() }
+        $cfg = HeatProfile
+        $idle = if ($TestPort) { 0 } else { IdleNow $cfg }
         $share = [Math]::Max(0, 100 - $others) / 100
         if ($idle -lt 300) { $share = [Math]::Min($share, (BatchCap) / 100) }
         $info = @{ others = $others; idle = $idle }
         $sensors = if ($TestPort) { @{ Temp = $null; Fan = $null } } else { GpuSensors }
-        $share = Packets $share $sensors.Temp $sensors.Fan (Get-Date) (HeatProfile)
+        $share = Packets $share $sensors.Temp $sensors.Fan (Get-Date) $cfg
         $info += @{ temp = $sensors.Temp; fan = $sensors.Fan; resting = $script:resting }
         $info += @{ share = [Math]::Round($share, 3); at = (Get-Date).ToUniversalTime().ToString('o') }
         $info | ConvertTo-Json -Compress | Set-Content "$status\gpu.json.tmp" -Encoding ascii
