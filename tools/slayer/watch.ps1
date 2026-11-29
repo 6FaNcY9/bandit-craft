@@ -45,7 +45,7 @@ $shareFile = "$control\batch-share.txt"
 # PC; albert, where people watch films next to it, gets short packets with quiet fans:
 # {"packetMinutes": 15, "quietFan": 30, "maxTemp": 75, "resumeTemp": 50}. packetMinutes 0 = no limit; while
 # the fans are above quietFan % the share shrinks, so the GPU runs warmer but quiet. With a profile file a
-# missing temperature reading means no work; without one the default guard is skipped.
+# missing temperature reading means no work (only with a heat key in it); without one the default guard is skipped.
 $profileFile = "$control\gpu-profile.json"
 $script:packet = $null; $script:resting = $false; $script:quiet = 1.0
 $session = (Get-Process -Id $PID).SessionId
@@ -90,7 +90,8 @@ function HeatProfile {
     if (Test-Path $profileFile) {
         $c = Get-Content $profileFile -Raw | ConvertFrom-Json
         foreach ($k in 'packetMinutes', 'quietFan', 'maxTemp', 'resumeTemp') { if ($c.$k -is [ValueType]) { $cfg[$k] = [double]$c.$k } }
-        $cfg.strict = $true
+        # A file with only idleSource (albert has no temperature reading) keeps the no-file heat rules.
+        $cfg.strict = [bool]($c.PSObject.Properties.Name | Where-Object { $_ -in 'packetMinutes', 'quietFan', 'maxTemp', 'resumeTemp' })
         $cfg.idleSource = $c.idleSource
     }
     return $cfg

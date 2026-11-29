@@ -95,6 +95,14 @@ try {
     '{"packetMinutes": 15, "quietFan": 30, "maxTemp": 75, "resumeTemp": 50, "idleSource": "mouse"}' | Set-Content $profileFile
     $cfg = HeatProfile
     Assert ($cfg.idleSource -eq 'mouse' -and $cfg.packetMinutes -eq 15) 'idleSource is read next to the heat fields'
+    Assert ($cfg.strict) 'A file with heat keys is strict as before'
+    '{"maxTemp": 75}' | Set-Content $profileFile
+    Assert ((HeatProfile).strict) 'One heat key is enough for strict'
+    '{"idleSource": "mouse"}' | Set-Content $profileFile
+    $cfg = HeatProfile
+    Assert (-not $cfg.strict -and $cfg.idleSource -eq 'mouse' -and $cfg.maxTemp -eq 90) 'Only idleSource: no-file heat rules, mouse source'
+    $script:packet = $null; $script:resting = $false; $script:quiet = 1.0
+    Assert ((Packets 0.9 $null $null $t0 $cfg) -eq 0.9) 'Only idleSource: no temperature still means work'
     'PASS: idle source (mouse only on albert, input idle by default)'
 } finally {
     Remove-Item $pidFile -ErrorAction SilentlyContinue
