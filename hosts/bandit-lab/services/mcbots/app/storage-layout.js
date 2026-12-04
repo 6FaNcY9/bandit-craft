@@ -11,9 +11,23 @@ const SLOTS = [];
 for (const x of PAIR_X) for (const r of ROWS) for (const y of [58, 59]) SLOTS.push({x, y, z: r.z, stand: {x, y: 58, z: r.stand}});
 
 const LAYOUT = [['ore', 4], ['stone', 10], ['dirt_sand', 6], ['wood', 8], ['farm_food', 5], ['mobs', 5], ['tools_gear', 5], ['redstone', 3], ['build', 6], ['misc', 4]];
+
+// The storage yard east of the hall (built 2026-12, open air, floor y 64): 48 DOUBLE chests at y 65 and 66 in rows
+// z -222 and -219 (facing south) and -220 and -217 (facing north), aisles z -221 and -218. Pairs along x; row -219 has a
+// torch gap at -243, so its pairs from there start one block east. It extends the full hall categories: each category's
+// run is its hall chests, then its yard chests.
+const XS = [-247, -245, -243, -241, -239, -237], XS_219 = [-247, -245, -242, -240, -238, -236];
+const YARD_ROWS = [{z: -222, stand: -221, xs: XS}, {z: -220, stand: -221, xs: XS}, {z: -219, stand: -218, xs: XS_219}, {z: -217, stand: -218, xs: XS}];
+const YARD = [];
+for (let i = 0; i < XS.length; i++) for (const r of YARD_ROWS) for (const y of [65, 66]) YARD.push({x: r.xs[i], y, z: r.z, stand: {x: r.xs[i], y: 65, z: r.stand}});
+const YARD_LAYOUT = [['wood', 16], ['farm_food', 12], ['stone', 6], ['build', 6], ['misc', 8]];
+
 const BY_CAT = {};
 let at = 0;
 for (const [cat, n] of LAYOUT) { BY_CAT[cat] = SLOTS.slice(at, at + n); at += n; }
+at = 0;
+for (const [cat, n] of YARD_LAYOUT) { BY_CAT[cat].push(...YARD.slice(at, at + n)); at += n; }
+SLOTS.push(...YARD);
 
 const RULES = [ // first match wins; misc is the fallback
   ['tools_gear', /_(pickaxe|axe|shovel|hoe|sword|helmet|chestplate|leggings|boots)$|^(bow|crossbow|shield|shears|trident|fishing_rod|flint_and_steel|elytra|totem_of_undying)$/],
@@ -65,4 +79,4 @@ function farChests({match, chests, near, from, range = 200}) {
   return out.sort((a, b) => dist(a) - dist(b));
 }
 
-module.exports = {SLOTS, LAYOUT, BY_CAT, categoryOf, chestsFor, keyOf, order, withdrawOrder, farChests};
+module.exports = {SLOTS, LAYOUT, YARD_LAYOUT, BY_CAT, categoryOf, chestsFor, keyOf, order, withdrawOrder, farChests};

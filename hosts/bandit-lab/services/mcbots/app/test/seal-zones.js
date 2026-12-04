@@ -140,11 +140,11 @@ const {VALIDATE} = require('../bots');
   // seeding only on a first start; zoneBox reads the zone of a kind, else the fallback (BASE follows it)
   const fresh = new P.Places(fs.mkdtempSync(path.join(os.tmpdir(), 'zones-')));
   fresh.seed(pc.seedZones());
-  assert.deepStrictEqual(fresh.list.map((p) => p.kind).sort(), ['base', 'protected', 'shaft', 'storage', 'storage', 'treefarm', 'wheat']);
+  assert.deepStrictEqual(fresh.list.map((p) => p.kind).sort(), ['base', 'protected', 'protected', 'shaft', 'storage', 'storage', 'storage', 'treefarm', 'wheat']);
   const n = fresh.list.length;
   fresh.seed(pc.seedZones());
   assert.strictEqual(fresh.list.length, n, 'seeded once');
-  assert.deepStrictEqual(P.protectedBoxes(fresh.list), [[-265, -221, -248, -212, 57, 61]], 'the hall walls are protected, with their height');
+  assert.deepStrictEqual(P.protectedBoxes(fresh.list), [[-265, -221, -248, -212, 57, 61], [-248, -223, -234, -216, 64, 67]], 'the hall walls and the yard are protected, with their height');
   const was = {...pc.BASE.shaft};
   P.use(fresh);
   assert.deepStrictEqual(pc.BASE.shaft, was, 'seeded zones equal the shipped geometry');
@@ -160,12 +160,22 @@ const {VALIDATE} = require('../bots');
   assert.throws(() => VALIDATE.wheatfarm({zone: 'Nope'}), /no zone called Nope/);
   P.use(null);
   assert.deepStrictEqual(pc.BASE.shaft, was, 'no zones: the shipped geometry');
-  // layout: 56 distinct double-chest cells in 10 contiguous category runs
-  assert.strictEqual(L.SLOTS.length, 56);
-  assert.strictEqual(new Set(L.SLOTS.map(L.keyOf)).size, 56);
+  // layout: 56 hall + 48 yard distinct double-chest cells; each category is its hall run, then its yard run
+  assert.strictEqual(L.SLOTS.length, 104);
+  assert.strictEqual(new Set(L.SLOTS.map(L.keyOf)).size, 104);
   assert.strictEqual(L.LAYOUT.reduce((s, [, k]) => s + k, 0), 56);
-  assert.ok(L.SLOTS.every((s) => s.x >= -263 && s.x <= -251 && s.stand.z === (s.z <= -217 ? -218 : -215)));
-  assert.ok(L.LAYOUT.every(([c, k]) => L.chestsFor(c).length === k));
+  assert.strictEqual(L.YARD_LAYOUT.reduce((s, [, k]) => s + k, 0), 48);
+  const hallSlots = L.SLOTS.slice(0, 56), yardSlots = L.SLOTS.slice(56);
+  assert.ok(hallSlots.every((s) => s.x >= -263 && s.x <= -251 && s.stand.z === (s.z <= -217 ? -218 : -215)));
+  // the yard (live 2026-12-04): cells x -247..-236, y 65 and 66, rows z -222/-220 (aisle -221) and -219/-217 (aisle -218)
+  assert.ok(yardSlots.every((s) => s.x >= -247 && s.x <= -236 && [65, 66].includes(s.y) && s.stand.y === 65 && s.stand.x === s.x && s.stand.z === (s.z <= -220 ? -221 : -218)));
+  assert.ok(yardSlots.some((s) => L.keyOf(s) === '-236,65,-219') && !yardSlots.some((s) => s.x === -243 && s.z === -219), 'row -219 skips the torch gap at -243');
+  assert.ok(yardSlots.every((s) => pc.seedZones().some((p) => p.kind === 'storage' && s.x >= p.box.x1 && s.x <= p.box.x2 && s.y >= p.box.y1 && s.y <= p.box.y2 && s.z >= p.box.z1 && s.z <= p.box.z2)), 'the yard is indexed');
+  const yardOf = Object.fromEntries(L.YARD_LAYOUT);
+  assert.ok(L.LAYOUT.every(([c, k]) => L.chestsFor(c).length === k + (yardOf[c] || 0)));
+  assert.deepStrictEqual(L.chestsFor('wood').slice(0, 8), L.SLOTS.slice(20, 28), 'the hall run first');
+  assert.ok(L.chestsFor('wood').slice(8).every((s) => s.x >= -247), 'then the yard run');
+  assert.ok(Object.keys(yardOf).every((c) => L.LAYOUT.some(([h]) => h === c)), 'the yard only extends hall categories');
   assert.deepStrictEqual(['iron_ingot', 'raw_iron', 'oak_log', 'cobblestone', 'bone', 'iron_pickaxe', 'wheat_seeds', 'redstone', 'stone_bricks', 'dandelion', 'sand'].map((i) => L.categoryOf(i)),
     ['ore', 'ore', 'wood', 'stone', 'mobs', 'tools_gear', 'farm_food', 'redstone', 'build', 'misc', 'dirt_sand']);
   assert.strictEqual(L.categoryOf('bread', (n) => n === 'bread'), 'farm_food');
@@ -184,7 +194,7 @@ const {VALIDATE} = require('../bots');
   assert.deepStrictEqual(order.slice(0, 2).map(L.keyOf), ['-251,59,-214', '-263,58,-219'], 'holders first, nearest first');
   const miscKeys = L.BY_CAT.misc.map(L.keyOf);
   assert.ok(miscKeys.every((k) => order.map(L.keyOf).includes(k)), 'the misc overflow chests are searched too (R7-5)');
-  assert.ok(order.length < 2 + 3 + 4 + pc.BASE.roomChests.length + 1, 'holders, the ore run, misc, the wall: never all 64');
+  assert.ok(order.length < 2 + 3 + L.BY_CAT.misc.length + pc.BASE.roomChests.length + 1, 'holders, the ore run, misc (hall and yard), the wall: never all 112');
   assert.strictEqual(L.keyOf(L.order('ore', ['iron_ingot'], w.chests)[0]), '-263,58,-219');
   w.noteChest('-263,58,-219', {coal: 2}, 20); // flush path: the debounce timer is unref'd, so write now via a second instance
   const w2 = new WorldModel();

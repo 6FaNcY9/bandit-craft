@@ -26,6 +26,9 @@ const BASE = {
   // The storage hall next to it (built by console 2026-10-10): 56 double chests, see storage-layout.js.
   hall: {x1: -263, y1: 58, z1: -219, x2: -250, y2: 60, z2: -214},
   hallShell: {x1: -265, y1: 57, z1: -221, x2: -248, y2: 61, z2: -212},
+  // The storage yard east of the hall (built 2026-12): 48 double chests, see storage-layout.js; yardGuard adds its floor and aisles.
+  yard: {x1: -247, y1: 65, z1: -222, x2: -235, y2: 66, z2: -217},
+  yardGuard: {x1: -248, y1: 64, z1: -223, x2: -234, y2: 67, z2: -216},
   roomChests: [58, 59].flatMap((y) => [-272, -270, -268, -266].map((x) => ({x, y, z: -219}))),
 };
 // First-start zones (Places.seed): the base areas as dashboard markers, one kind per zone.
@@ -39,6 +42,8 @@ const seedZones = () => {
     {name: 'Storage hall', kind: 'storage', box: b(BASE.hall)},
     {name: 'Base', kind: 'base', box: {...BASE.box, y1: 55, y2: 75}},
     {name: 'Storage hall walls', kind: 'protected', box: b(BASE.hallShell)},
+    {name: 'Storage yard', kind: 'storage', box: b(BASE.yard)},
+    {name: 'Storage yard guard', kind: 'protected', box: b(BASE.yardGuard)},
   ];
 };
 
