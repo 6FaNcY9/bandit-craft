@@ -38,7 +38,7 @@ final class MobFeed {
     private Chunk[] pass; // null = no pass running
     private MobSample sample;
     private int next, ticks, lastStart = -SAMPLE_TICKS;
-    private long worstNanos;
+    private long worstNanos, passAt; // passAt: nanoTime when the running pass started (its mobs are at least that old)
 
     MobFeed(Plugin plugin, World world) {
         this.plugin = plugin;
@@ -63,6 +63,7 @@ final class MobFeed {
             if (now - lastStart < SAMPLE_TICKS) return;
             lastStart = now;
             pass = world.getLoadedChunks();
+            passAt = t0;
             sample = new MobSample();
             next = 0;
             ticks = 0;
@@ -78,27 +79,30 @@ final class MobFeed {
 
     /** Only entity-ticking chunks count as covered: the border ring and chunks the world feed loads for a moment are skipped. */
     private void scan(Chunk c) {
-        if (!c.isLoaded() || c.getLoadLevel() != Chunk.LoadLevel.ENTITY_TICKING) return;
-        sample.chunk(c.getX(), c.getZ());
+        if (!c.isLoaded() || c.getLoadLevel() != Chunk.LoadLevel.ENTITY_TICKING || !c.isEntitiesLoaded()) return;
         for (Entity e : c.getEntities()) {
             if (e instanceof LivingEntity && !(e instanceof Player)) {
                 sample.add(e.getEntityId(), e.getType().getKey().getKey(), e instanceof Enemy, e.getX(), e.getY(), e.getZ());
             }
         }
+        sample.chunk(c.getX(), c.getZ()); // only after the entities were read: a throw above leaves the chunk uncovered
     }
 
     private void finish() {
-        List<Player> players = world.getPlayers();
-        double[] xz = new double[players.size() * 2];
-        for (int i = 0; i < players.size(); i++) {
-            xz[2 * i] = players.get(i).getX();
-            xz[2 * i + 1] = players.get(i).getZ();
+        try {
+            List<Player> players = world.getPlayers();
+            double[] xz = new double[players.size() * 2];
+            for (int i = 0; i < players.size(); i++) {
+                xz[2 * i] = players.get(i).getX();
+                xz[2 * i + 1] = players.get(i).getZ();
+            }
+            List<MobSample.Mob> mobs = sample.capped(xz, MOB_MAX);
+            snap = new Snap(mobs, sample.chunks(), sample.size() - mobs.size(), passAt);
+            passTicks = ticks;
+        } finally { // a throw must not leave the finished pass behind: it would be finished (and throw) again every tick
+            pass = null;
+            sample = null;
         }
-        List<MobSample.Mob> mobs = sample.capped(xz, MOB_MAX);
-        snap = new Snap(mobs, sample.chunks(), sample.size() - mobs.size(), System.nanoTime());
-        passTicks = ticks;
-        pass = null;
-        sample = null;
     }
 
     // ---- HTTP (BotUi's pool) ----------------------------------------------------------------

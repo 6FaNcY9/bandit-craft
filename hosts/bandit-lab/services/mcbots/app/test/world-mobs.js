@@ -18,7 +18,7 @@ const box = {x1: '0', y1: '-64', z1: '0', x2: '31', y2: '319', z2: '15'};
   let r = await m.query(box);                                  // fully covered
   assert.deepStrictEqual(r.mobs.map((x) => x.id), [7, 8, 9]);
   assert.deepStrictEqual(r.mobs[1], {id: 8, type: 'enderman', class: 'neutral', danger: true, x: 20, y: 30.2, z: 2});
-  assert.deepStrictEqual([r.age_ms, r.source, r.covered], [200, 'server', {sampled: 2, total: 2, chunks_missing: []}]);
+  assert.deepStrictEqual([r.age_ms, r.source, r.covered, r.dropped], [200, 'server', {sampled: 2, total: 2, chunks_missing: []}, 0]);
   t += 900; r = await m.query({...box, class: 'hostile,neutral'});  // cache: no second fetch, age grows
   assert.deepStrictEqual([calls, r.age_ms, r.mobs.map((x) => x.id)], [1, 1100, [7, 8]]);
   r = await m.query({...box, y1: '60'});                        // y is part of the box
@@ -39,6 +39,8 @@ const box = {x1: '0', y1: '-64', z1: '0', x2: '31', y2: '319', z2: '15'};
   await assert.rejects(m.query({...box, x2: '512'}), TooBig);   // 513 blocks wide
   t += 1100; next = {...sample(), mobs: Array.from({length: 2500}, (_, i) => [i, 'zombie', 'hostile', 0, 1, 64, 1])};
   assert.strictEqual((await m.query(box)).mobs.length, 2000);   // hard bound, plugin order kept
+  t += 1100; next = {...sample(), dropped: 7};
+  assert.strictEqual((await m.query(box)).dropped, 7);           // the plugin's own cut is passed through: > 0 = incomplete
 
   // the box is whole blocks: a mob in the last block column, on either side of 0, and a single-cell box
   const edge = makeMobs({now: () => t, fetchSample: async () => ({age_ms: 0, dropped: 0, chunks: [1, 0, -1, -1, 2, 0],

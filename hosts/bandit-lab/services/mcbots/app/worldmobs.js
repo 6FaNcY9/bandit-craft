@@ -44,7 +44,7 @@ function makeMobs({fetchSample, now = Date.now}) {
       }
       const covered = {sampled: all.length - missing.length, total: all.length};
       if (q.brief !== '1') covered.chunks_missing = missing;
-      return {mobs, age_ms: age, source: 'server', covered};
+      return {mobs, age_ms: age, source: 'server', covered, dropped: s.dropped};
     },
   };
 }

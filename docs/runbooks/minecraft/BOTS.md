@@ -524,12 +524,13 @@ sample to a box (same login as the rest of `/api/world/*`):
 curl -s 'http://127.0.0.1:8095/api/world/mobs?x1=-300&y1=-64&z1=-60&x2=-250&y2=100&z2=-20&class=hostile,neutral' | jq '{age_ms, covered: (.covered | {sampled, total}), mobs: [.mobs[] | {type, x, y, z}]}'
 ```
 
-Answer: `{mobs: [{id, type, class, danger, x, y, z}], age_ms, source: "server", covered: {sampled, total, chunks_missing: [[cx, cz], …]}}`.
+Answer: `{mobs: [{id, type, class, danger, x, y, z}], age_ms, source: "server", covered: {sampled, total, chunks_missing: [[cx, cz], …]}, dropped}`.
 `class` is `hostile`, `neutral` and/or `passive` (comma list; unknown name 400); `danger` is set for the neutral kinds that still
-attack a bot (enderman, spiders). A box side over 512 blocks in x or z is 413, a plugin that does not answer 502.
+attack a bot (enderman, spiders), so go/no-go checks use `class=hostile,neutral`. A box side over 512 blocks in x or z is 413, a plugin that does not answer 502.
 
 - **`covered.total > covered.sampled` means unknown, not safe.** An empty `mobs` only says "none seen" for the chunks that were sampled; `chunks_missing` lists the others.
 - `age_ms` is the sample's age; the hub reuses one for 1 s. Older than 3 s (or no pass finished since the plugin started, `age_ms: null`) the answer is `mobs: []`, `sampled: 0` and every chunk missing.
+- `dropped > 0` means the plugin's sample was cut at 2000 mobs (hostiles first, then nearest to a player): the answer is incomplete, like a missing chunk.
 - At most 2000 mobs, in the plugin's order. `brief=1` is the view's form: gzipped, without `chunks_missing`.
 
 ### Discord: `/api/remote/` (2026-11-11)
