@@ -11,5 +11,6 @@
 in {
   inherit cutover snapshot;
   backup = mk "minecraft-backup" [pkgs.coreutils pkgs.findutils pkgs.gnutar pkgs.zstd snapshot] ./backup.sh;
+  sleep = mk "mc-sleep" [pkgs.coreutils pkgs.curl pkgs.findutils pkgs.gnugrep pkgs.gnused pkgs.jq pkgs.mcrcon pkgs.systemd pkgs.util-linux] ./sleep.sh;
   stage = mk "minecraft-stage" [pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.gawk] ./stage.sh;
 }

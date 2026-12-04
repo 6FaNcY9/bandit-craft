@@ -1,15 +1,20 @@
 package lab.botgate;
 
 import com.google.inject.Inject;
+import com.velocitypowered.api.event.ResultedEvent.ComponentResult;
 import com.velocitypowered.api.event.Subscribe;
+import com.velocitypowered.api.event.connection.LoginEvent;
 import com.velocitypowered.api.event.connection.PreLoginEvent;
 import com.velocitypowered.api.event.connection.PreLoginEvent.PreLoginComponentResult;
 import com.velocitypowered.api.proxy.ProxyServer;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
+import net.kyori.adventure.text.Component;
 import org.slf4j.Logger;
 
 /**
@@ -19,6 +24,10 @@ import org.slf4j.Logger;
  * load, so a broken gate never silently opens or silently stays half-open.
  * Velocity creates this class through Guice; no @Plugin annotation is needed
  * because velocity-plugin.json names the main class.
+ *
+ * Also the waker of the sleeping stack (sleep.nix): while MCSLEEP_MARKER exists, a
+ * login with any name that is not a bot name touches MCSLEEP_WAKE and is sent
+ * away to come back in two minutes. Unset variables (the Docker proxy) turn this off.
  */
 public final class BotGate {
     private static final Pattern BOT = Pattern.compile("^(bot[0-9]{1,2}|MisaBot|EM_Trader)$");
@@ -37,6 +46,8 @@ public final class BotGate {
     private final Logger log;
     private final ProxyServer proxy;
     private final List<Cidr> sources = new ArrayList<>();
+    private final String sleepMarker = System.getenv("MCSLEEP_MARKER");
+    private final String wakeFile = System.getenv("MCSLEEP_WAKE");
 
     @Inject
     public BotGate(Logger log, ProxyServer proxy) throws Exception {
@@ -81,5 +92,20 @@ public final class BotGate {
             if (c.contains(ip)) return true;
         }
         return false;
+    }
+
+    // After authentication, so a stranger's handshake alone wakes nothing. A bot name never wakes, from any address.
+    @Subscribe
+    public void onLogin(LoginEvent e) {
+        if (!e.getResult().isAllowed() || sleepMarker == null || wakeFile == null) return;
+        String name = e.getPlayer().getUsername();
+        if (BOT.matcher(name).matches() || !Files.exists(Path.of(sleepMarker))) return;
+        try {
+            Files.writeString(Path.of(wakeFile), name + "\n");
+            log.info("botgate: {} wakes the sleeping server", name);
+        } catch (Exception x) {
+            log.warn("botgate: could not write the wake file {}: {}", wakeFile, x.toString());
+        }
+        e.setResult(ComponentResult.denied(Component.text("Server wacht auf – in ca. 2 Minuten nochmal verbinden.")));
     }
 }

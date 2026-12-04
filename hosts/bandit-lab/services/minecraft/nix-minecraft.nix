@@ -191,6 +191,8 @@
     "rcon.password" = "@RCON_PASSWORD@"; # the sandbox's own, see the unit's EnvironmentFile order below
   };
 in {
+  imports = [./sleep.nix]; # here, not in the importer's list: bandit-nix imports these files by path
+
   services.minecraft-servers = {
     enable = true;
     eula = true;
@@ -279,7 +281,12 @@ in {
         "plugins/${plugins.skinsrestorer.file}" = plugins.skinsrestorer.src; # the bots' skins (plugins.nix)
       };
       # Workstation plus the mcbots bridge without its gateway (.1) and the host: the bots are .2-.7.
-      environment.BOTGATE_SOURCES = "${repoConfig.lab.workstationTailscaleIp}/32,10.250.77.2/31,10.250.77.4/30";
+      environment = {
+        BOTGATE_SOURCES = "${repoConfig.lab.workstationTailscaleIp}/32,10.250.77.2/31,10.250.77.4/30";
+        # The waker (sleep.nix): a real player's login while the stack sleeps.
+        MCSLEEP_MARKER = "/run/mc-sleep/asleep";
+        MCSLEEP_WAKE = "/run/mc-wake/velocity";
+      };
     };
   };
 
@@ -309,9 +316,10 @@ in {
 
     # Starts after both Paper servers (the backends must resolve) and after the tailnet address exists;
     # retries forever. Requires the cutover: the Docker Velocity holds 25565 until it has stopped.
+    # No Wants on Paper: Paper starts at boot on its own, and while the stack sleeps (sleep.nix) a Velocity restart must not wake it.
     minecraft-server-velocity = {
       after = ["tailscaled.service" "minecraft-cutover.service" "minecraft-server-paper.service" "minecraft-server-sandbox.service"];
-      wants = ["tailscaled.service" "minecraft-server-paper.service"];
+      wants = ["tailscaled.service"];
       requires = ["minecraft-cutover.service"];
       startLimitIntervalSec = lib.mkForce 0;
       serviceConfig = {
