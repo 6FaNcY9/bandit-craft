@@ -46,4 +46,9 @@ const problems = (r) => r.cells.filter((c) => c.status !== 'ok');
   const r = probe(world(ground(63)), {set: [[3, 67, 0, 'minecraft:cobblestone']], remove: []}, [0, 64, 0]);
   assert.deepStrictEqual([r.first.status, r.first.need], ['needs-scaffold', {height: 4}]);
 }
+{ // a block right before the head, the only stand in a stone pocket: the sight ray must reach its face (probe-06a, 2026-12-04)
+  const pocket = (x, y, z) => (x === 0 && z === 0 && y >= 64 && y <= 66 ? null : x === 0 && y === 65 && z === 1 ? 'minecraft:dirt' : 'minecraft:stone');
+  const r = probe(world(pocket), {set: [], remove: [[0, 65, 1]]}, [0, 64, 0]);
+  assert.deepStrictEqual(r.cells.map((c) => [c.status, c.stand]), [['ok', [0, 64, 0]]], JSON.stringify(r.cells));
+}
 assert.throws(() => probe(world(ground(63)), {set: [[1, 64, 0, 'minecraft:stone']], remove: []}, [0, 70, 0]), /no stand/, '--from must be a stand');
