@@ -40,6 +40,17 @@ const box = {x1: '0', y1: '-64', z1: '0', x2: '31', y2: '319', z2: '15'};
   t += 1100; next = {...sample(), mobs: Array.from({length: 2500}, (_, i) => [i, 'zombie', 'hostile', 0, 1, 64, 1])};
   assert.strictEqual((await m.query(box)).mobs.length, 2000);   // hard bound, plugin order kept
 
+  // the box is whole blocks: a mob in the last block column, on either side of 0, and a single-cell box
+  const edge = makeMobs({now: () => t, fetchSample: async () => ({age_ms: 0, dropped: 0, chunks: [1, 0, -1, -1, 2, 0],
+    mobs: [[1, 'zombie', 'hostile', 0, 31.5, 64.5, 15.5], [2, 'zombie', 'hostile', 0, -0.5, 10.9, -0.5], [3, 'zombie', 'hostile', 0, 32, 64, 0], [4, 'zombie', 'hostile', 0, -271.5, 64, 1]]})});
+  const ids = async (q) => (await edge.query(q)).mobs.map((x) => x.id);
+  assert.deepStrictEqual(await ids({x1: '31', y1: '64', z1: '15', x2: '31', y2: '64', z2: '15'}), [1]);   // single cell
+  assert.deepStrictEqual(await ids({x1: '0', y1: '0', z1: '0', x2: '31', y2: '100', z2: '15'}), [1]);     // 32.0 belongs to the next box
+  assert.deepStrictEqual(await ids({x1: '32', y1: '0', z1: '0', x2: '63', y2: '100', z2: '15'}), [3]);
+  assert.deepStrictEqual(await ids({x1: '-16', y1: '10', z1: '-16', x2: '-1', y2: '10', z2: '-1'}), [2]); // block -1 is [-1, 0)
+  assert.deepStrictEqual(await ids({x1: '-16', y1: '10', z1: '-16', x2: '-2', y2: '10', z2: '-2'}), []);
+  assert.deepStrictEqual(await ids({x1: '-272', y1: '64', z1: '0', x2: '-272', y2: '64', z2: '1'}), [4]); // -271.5 is in block -272
+
   // concurrent callers share one plugin fetch; a failed fetch is not kept
   t += 1100; calls = 0; next = sample();
   await Promise.all([m.query(box), m.query(box), m.query(box)]);

@@ -40,7 +40,7 @@ function makeMobs({fetchSample, now = Date.now}) {
       const missing = all.filter(([cx, cz]) => !have.has(cx + ',' + cz));
       if (!stale) for (const [id, type, cls, danger, x, y, z] of s.mobs) {
         if (mobs.length >= MAX) break;
-        if (want.includes(cls) && x >= b.x1 && x <= b.x2 && y >= b.y1 && y <= b.y2 && z >= b.z1 && z <= b.z2) mobs.push({id, type, class: cls, danger: !!danger, x, y, z});
+        if (want.includes(cls) && x >= b.x1 && x < b.x2 + 1 && y >= b.y1 && y < b.y2 + 1 && z >= b.z1 && z < b.z2 + 1) mobs.push({id, type, class: cls, danger: !!danger, x, y, z});
       }
       const covered = {sampled: all.length - missing.length, total: all.length};
       if (q.brief !== '1') covered.chunks_missing = missing;
