@@ -41,9 +41,11 @@ const answer = (url) => {
 // The worker's world: no require, no module; a message log, a URL log (with each fetch's signal), and a count of fetches in flight.
 const posts = [], urls = [], sigs = [], aborts = []; // aborts: one controller per AbortSignal.timeout() call, so a test can fire the timeout
 let inflight = 0, last = Date.now(), manual = false, skew = 0; // skew moves the worker's clock forward
-const timers = [];
+const timers = [], logs = []; // logs: what the worker prints
 const ctx = vm.createContext({
   TextDecoder,
+  performance,
+  console: {log: (line) => logs.push(line)},
   Date: {now: () => Date.now() + skew},
   AbortSignal: {timeout: (ms) => { const c = new AbortController(); c.ms = ms; aborts.push(c); return c.signal; }},
   // the worker's 5 s plan timer must not hold the test process; `manual` collects timers so a test can fire them and read their delays
@@ -231,11 +233,11 @@ const asked = (prefix, from = 0) => urls.slice(from).filter((u) => u.startsWith(
   // 7c loose dirt: every mesh carries its count (0 without faces); the switch re-meshes only the section that has some
   const firstFace = (from) => of('mesh', from).map((x) => [x.cx, x.sy, x.cz, x.loose, ...x.col.slice(0, 3)]);
   assert.ok([...lastMesh()].every(([key, x]) => x.loose === (key === '-99,4,5' ? 1 : 0)), 'loose counts');
-  assert.deepStrictEqual([...lastMesh().get('-99,4,5').col.slice(0, 3)], [204, 34, 34], 'red (its -x face)');
+  assert.deepStrictEqual([...lastMesh().get('-99,4,5').col.slice(0, 3)], [143, 24, 24], 'red (its -x face, first vertex at the foot: the stone below makes level 1, x 0.7)');
   n = posts.length; send({t: 'loose', on: false}); await settle();
-  assert.deepStrictEqual(firstFace(n), [[-99, 4, 5, 1, 98, 66, 38]], 'brown, the count stays');
+  assert.deepStrictEqual(firstFace(n), [[-99, 4, 5, 1, 69, 46, 27]], 'brown, the count stays');
   n = posts.length; send({t: 'loose', on: true}); await settle();
-  assert.deepStrictEqual(firstFace(n), [[-99, 4, 5, 1, 204, 34, 34]], 'red again');
+  assert.deepStrictEqual(firstFace(n), [[-99, 4, 5, 1, 143, 24, 24]], 'red again');
 
   // 7d a cut at a section border: the re-meshes, then one ack; the sy 1 lid is dark under the stone above it and normal under the air
   n = posts.length; send({t: 'cut', y: 31}); await settle();
@@ -266,5 +268,7 @@ const asked = (prefix, from = 0) => urls.slice(from).filter((u) => u.startsWith(
   delete ctx.AbortSignal; n = posts.length;
   send({t: 'view', cx: 400, cz: 0, viewR: 1}); await settle();
   assert.ok(of('mesh', n).some((m) => m.cx >= 397 && m.cx <= 402 && m.pos) && sigs.at(-1) === undefined);
+  // the mesh timing is logged once, after the 200th mesh
+  assert.ok(posts.filter((p) => p.msg.t === 'mesh').length > 200 && logs.length === 1 && /^oneview mesh: \d+\.\d{3} ms per section/.test(logs[0]), logs.join('|'));
   console.log('view-worker ok');
 })().catch((e) => { console.error(e); process.exit(1); });

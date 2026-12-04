@@ -7,6 +7,7 @@
   const PLAN_EVERY = 5000, RETRY = 2100; // RETRY is a little over the cache's 2 s first back-off, so its wait is over when we pump
   let cache = null, cut = 319, worldSeq = 0, paused = false, netOk = true, looseOn = true, want = null; // want: the probe that waits for its column
   let changing = false, blocked = false, changeFails = 0, epoch = 0, retry = 0, unblock = 0, tick = 0;
+  let timed = 0, timedMs = 0; // mesh cost probe: the mean of the first 200 meshSection calls, logged once
   const plans = new Map(); // key -> {bot, at, every, seq, busy, reply, sent, cut}: at/seq of the last fetch, every its wait, sent/cut of the last message
   const states = new Map(); // 'cx,cz' -> the chunk state last posted: the probe needs it and the cache keeps it to itself
   const looseKeys = new Set(); // 'cx,sy,cz' of the sections whose last mesh had loose dirt: the loose switch re-meshes only these
@@ -26,7 +27,9 @@
     if (!sec) return;
     const nb = cache.neighbours(cx, sy, cz);
     // the cut layer gets a lid, dark where the real block above it is drawn (lid only matters when the cut is this section's top layer)
-    const m = OV.mesher.meshSection(sec, nb, Math.max(0, Math.min(16, cut + 1 - sy * 16)), {lid: cut < (sy + 1) * 16, loose: looseOn});
+    const t0 = timed < 200 ? self.performance.now() : 0;
+    const m = OV.mesher.meshSection(sec, nb, Math.max(0, Math.min(16, cut + 1 - sy * 16)), {lid: cut < (sy + 1) * 16, loose: looseOn, sy});
+    if (timed < 200) { timedMs += self.performance.now() - t0; if (++timed === 200) console.log('oneview mesh: ' + (timedMs / timed).toFixed(3) + ' ms per section (first 200)'); }
     const key = cx + ',' + sy + ',' + cz;
     if (m?.loose) looseKeys.add(key); else looseKeys.delete(key);
     if (!m) return post({t: 'mesh', cx, sy, cz, pos: null, col: null, idx: null, loose: 0});
