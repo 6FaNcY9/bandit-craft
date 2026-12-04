@@ -115,7 +115,7 @@ assert.match(viewJs, /top\.distance <= hit\.distance\)\) top\.object\.userData\.
 { // the page's poll and chip: what is asked, what shows, when nothing runs
   const body = html.slice(html.indexOf('// the danger map'), html.indexOf('// ---- chests ----')), chip = {classList: {on: false, toggle(_, on) { this.on = on; }}}, urls = [], calls = [], saved = {};
   let answer, doc = {hidden: false}, wait;
-  const fetch = (u) => { urls.push(u); return wait ? wait.then(() => answer()) : Promise.resolve(answer()); };
+  const signals = [], fetch = (u, o) => { urls.push(u); signals.push(o?.signal); return wait ? wait.then(() => answer()) : Promise.resolve(answer()); };
   const view = {viewR: 9, center: () => ({x: 100.5, z: -20})}, layers = {mobs: (l) => calls.push(l.length)};
   const page = new Function('$', 'store', 'document', 'fetch', 'setInterval', 'view', 'layers', `${body}; return {poll: pollMobs, click: $('mobChip').onclick};`)(() => chip, {get: (k, d) => d, set: (k, v) => { saved[k] = v; }}, doc, fetch, () => {}, view, layers);
   const ok = (mobs, covered = {sampled: 4, total: 4}) => () => ({ok: true, json: async () => ({mobs, covered})}), H = {class: 'hostile'}, P = {class: 'passive'};
@@ -125,6 +125,7 @@ assert.match(viewJs, /top\.distance <= hit\.distance\)\) top\.object\.userData\.
     await page.poll();
     assert.strictEqual(urls.length, 1); assert.ok(urls[0].includes('x1=-44&y1=-64&z1=-164&x2=244&y2=319&z2=124') && urls[0].endsWith('&brief=1') && !urls[0].includes('class='), 'the box is the view, all heights, all classes');
     assert.deepStrictEqual(calls, [3]); assert.strictEqual(chip.textContent, '👾 2', 'hostiles counted');
+    assert.ok(signals[0] instanceof AbortSignal && /AbortSignal\.timeout\(3000\)/.test(body), 'a stalled request times out into the clearing path');
     answer = ok([H], {sampled: 3, total: 4}); await page.poll(); assert.strictEqual(chip.textContent, '👾 1?', 'a sample that missed chunks says so');
     answer = ok([H], {sampled: 0, total: 4}); await page.poll(); assert.ok(calls.at(-1) === 0 && chip.textContent === '👾 ?', 'nothing sampled: cleared, unknown');
     answer = ok([H]); await page.poll(); answer = () => ({ok: false}); await page.poll();
@@ -132,9 +133,10 @@ assert.match(viewJs, /top\.distance <= hit\.distance\)\) top\.object\.userData\.
     answer = () => { throw new Error('offline'); }; await page.poll(); assert.ok(calls.at(-1) === 0, 'a failed fetch clears too');
     answer = ok([H]); urls.length = 0; page.click(); assert.ok(saved.mobsOn === 1 && chip.textContent === '👾 ? · ohne Tiere', 'second state: without animals'); await page.poll();
     assert.ok(urls[0].includes('&class=hostile,neutral&brief=1'), 'and the box says so');
+    await new Promise((r) => setImmediate(r)); assert.strictEqual(chip.textContent, '👾 1 · ohne Tiere', 'the answer lands with its count');
     calls.length = 0; urls.length = 0; page.click(); assert.ok(saved.mobsOn === 0 && chip.textContent === '👾 aus' && !chip.classList.on && calls.join() === '0', 'off clears at once');
     await page.poll(); assert.strictEqual(urls.length, 0, 'off: no request');
-    page.click(); assert.strictEqual(saved.mobsOn, 2, 'back to all'); await new Promise((r) => setImmediate(r));
+    page.click(); assert.ok(saved.mobsOn === 2 && chip.textContent === '👾 ?', 'back to all, the old count is not shown'); await new Promise((r) => setImmediate(r));
     urls.length = 0; doc.hidden = true; await page.poll(); assert.strictEqual(urls.length, 0, 'hidden tab: no request'); doc.hidden = false;
     let go; wait = new Promise((r) => { go = r; }); calls.length = 0;
     const a1 = page.poll(), a2 = page.poll(); assert.strictEqual(urls.length, 1, 'one request at a time');
