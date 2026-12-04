@@ -9,7 +9,7 @@
 const placing = require('./placing');
 const {REPLACEABLE, PLACE_RANGE, BAND, SCAFFOLD_MAX, MAX_DROP, LOOK_REACH} = require('./reach');
 
-const MODEL = 'v1';
+const MODEL = 'v2';
 const EYE = 1.6; // GoalLookAtBlock's entityHeight (mineflayer-pathfinder), the height digAt's sight goal uses
 const TOWER_MAX = 64; // the highest tower needs-scaffold looks for
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -95,12 +95,11 @@ const seesFrom = (w, c) => (s) => {
     if (!sg) return false;
     const to = [c.x + 0.5 + (ax === 'x' ? sg * 0.5 : 0), c.y + 0.5 + (ax === 'y' ? sg * 0.5 : 0), c.z + 0.5 + (ax === 'z' ? sg * 0.5 : 0)];
     const len = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
-    for (let t = 0; t <= len + 0.02; t += 0.05) {
+    for (let t = 0; t < len; t += 0.05) {
       const p = from.map((v, i) => Math.floor(v + (to[i] - v) * t / len));
-      if (p[0] === c.x && p[1] === c.y && p[2] === c.z) return true;
       if (!w.passable(...p)) return false;
     }
-    return false;
+    return true; // the ray ends on the face itself, so every cell before it was free: the face is seen
   });
 };
 
