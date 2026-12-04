@@ -1,8 +1,8 @@
 'use strict';
-// Bots, players and plans on the world view: markers with name tags, plan cells by build status.
+// Bots, players, mobs and plans on the world view: markers with name tags, mob cubes, plan cells by build status.
 // Page only; THREE, OV.blocks and the page's COLORS must be there before makeLayers runs. Declares no top-level name.
 (function () {
-  const EASE = 1000, NOT_A_PLAYER = /^(bot\d+|MisaBot|EM_Trader)$/;
+  const EASE = 1000, MOB_CAP = 700, NOT_A_PLAYER = /^(bot\d+|MisaBot|EM_Trader)$/;
   const OVER = {polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1}; // plan faces win against the terrain's
 
   function makeLayers(view, tagsEl) {
@@ -15,7 +15,9 @@
     // once per drawn frame: markers ease, tags follow; frames are asked for only while a marker moves
     scene.onBeforeRender = () => {
       const now = performance.now();
-      let moving = false;
+      if (mobsMoving) placeMobs(now);
+      let moving = mobsMoving;
+      if (tipFor) { const s = view.project(tipFor.p.x, tipFor.p.y + 1, tipFor.p.z); tip.hidden = !s.visible; if (s.visible) tip.style.transform = `translate(${s.x}px, ${s.y}px) translate(-50%, -100%)`; }
       for (const m of marks.values()) {
         const k = Math.min(1, (now - m.t0) / EASE), p = m.mesh.position.lerpVectors(m.from, m.to, k);
         m.mesh.updateMatrixWorld(); // the renderer updated the scene's matrices before this hook
@@ -53,6 +55,59 @@
       if (changed) view.draw();
     }
 
+    // ---- mobs: one InstancedMesh per class, made once; a tap shows one shared tag ----
+    const mobGeo = new THREE.BoxGeometry(0.6, 0.6, 0.6).translate(0, 0.3, 0), tip = tagsEl.appendChild(document.createElement('div')), kinds = {};
+    let recs = new Map(), mobsMoving = false, tipFor = null, tipT = 0; // recs: id -> {type, s, from, to, p, t0}; p is where the cube is drawn now
+    tip.hidden = true;
+    for (const [cls, color] of [['hostile', 0xff5a1f], ['neutral', 0xfacc15], ['passive', 0x34d399]]) {
+      const mesh = new THREE.InstancedMesh(mobGeo, new THREE.MeshBasicMaterial(cls === 'passive' ? {color, transparent: true, opacity: 0.5} : {color}), MOB_CAP);
+      mesh.count = 0;
+      mesh.userData.onPick = (i) => {
+        tipFor = kinds[cls].slots[i];
+        tip.textContent = `${tipFor.type} · Höhe ${Math.floor(tipFor.to.y)}`;
+        tip.hidden = false;
+        clearTimeout(tipT);
+        tipT = setTimeout(() => { tip.hidden = true; tipFor = null; }, 3000);
+        view.draw();
+      };
+      scene.add(mesh);
+      view.pickables.push(mesh);
+      kinds[cls] = {mesh, slots: []};
+    }
+    function placeMobs(now) { // the instance matrices follow the eased positions
+      mobsMoving = false;
+      for (const {mesh, slots} of Object.values(kinds)) {
+        slots.forEach((m, i) => {
+          const k = view.viewR > 5 ? Math.min(1, (now - m.t0) / EASE) : 1; // shortcut: no easing on phones, it would keep the renderer busy half the time; ease there if frames stay cheap
+          m.p.lerpVectors(m.from, m.to, k);
+          mesh.setMatrixAt(i, m4.makeScale(m.s, m.s, m.s).setPosition(m.p));
+          mobsMoving ||= k < 1;
+        });
+        mesh.count = slots.length;
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.boundingSphere = null; // the sphere of the last positions would cull and miss the new ones
+      }
+    }
+    function mobs(list) { // the answer's mobs, already filtered; [] clears; a class that is not known or a full mesh drops the mob
+      const now = performance.now(), keep = new Map(), had = recs.size;
+      for (const k of Object.values(kinds)) k.slots = [];
+      for (const o of list) {
+        const kind = kinds[o.class];
+        if (!kind || kind.slots.length >= MOB_CAP) continue;
+        let m = recs.get(o.id);
+        if (m) { m.from.copy(m.p); m.to.set(o.x, o.y, o.z); m.t0 = now; }
+        else m = {from: new THREE.Vector3(o.x, o.y, o.z), to: new THREE.Vector3(o.x, o.y, o.z), p: new THREE.Vector3(o.x, o.y, o.z), t0: now};
+        m.type = o.type;
+        m.s = o.class === 'neutral' && !o.danger ? 0.7 : 1; // danger and plain neutrals share a mesh; the plain ones are smaller
+        keep.set(o.id, m);
+        kind.slots.push(m);
+      }
+      recs = keep;
+      canvas.dataset.mobs = recs.size;
+      placeMobs(now);
+      if (had || recs.size) view.draw(); // [] after [] (a plugin that stays away) is no frame
+    }
+
     function group({name, s, xyz}) {
       // s: 0 missing (a ghost in the block's colour), 1 built, 2 wrong (red, a bit bigger), 3 unknown (a grey ghost)
       const color = s === 2 ? 0xef4444 : s === 3 ? 0x9aa1aa : OV.blocks.rgb(name).reduce((a, v) => (a << 8) | v, 0), k = s === 2 ? 1.02 : 1;
@@ -69,7 +124,7 @@
       view.draw();
     }
 
-    return {bots, plan};
+    return {bots, plan, mobs};
   }
 
   (self.OV = self.OV || {}).makeLayers = makeLayers;

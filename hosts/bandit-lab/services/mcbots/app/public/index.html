@@ -23,6 +23,7 @@
   #fab { position: absolute; right: 8px; bottom: 8px; display: grid; gap: 8px; }
   #conn { cursor: pointer; } #conn::after { content: ""; position: absolute; inset: -18px; } /* a 45 px target around the dot */
   #looseChip { position: absolute; top: 8px; left: 48px; } /* right of #conn's target */
+  #mobChip { position: absolute; top: 52px; left: 48px; } /* under #looseChip, left of #cutLbl and #cutY at 390 px */
   #pickBar { position: absolute; left: 8px; right: 64px; bottom: 8px; display: flex; gap: 8px; align-items: center; padding: 6px 6px 6px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; white-space: nowrap; } /* right: clear of #fab */
   #pickBar span { flex: 1; } #pickBar button { min-width: 44px; justify-content: center; }
   #worldMsg { position: absolute; left: 0; right: 0; top: 40%; text-align: center; color: var(--mut); pointer-events: none; }
@@ -88,7 +89,7 @@
 </style>
 </head>
 <body>
-<div id="world"><canvas id="view"></canvas><div id="tags"></div><span class="dot" id="conn" title="Verbindung"></span><button class="b" id="looseChip" hidden></button><button class="b stop" id="stopAll" title="Alle Bots anhalten">⏹</button><div id="fab"><button class="b" id="camTop" title="Von oben">🗺️</button><button class="b" id="cutBtn" title="Höhe">▤</button></div><input type="range" id="cutY" min="-64" max="319" value="319" hidden><span class="badge" id="cutLbl" hidden></span><div id="pickBar" hidden></div><div id="worldMsg" hidden></div></div>
+<div id="world"><canvas id="view"></canvas><div id="tags"></div><span class="dot" id="conn" title="Verbindung"></span><button class="b" id="looseChip" hidden></button><button class="b" id="mobChip"></button><button class="b stop" id="stopAll" title="Alle Bots anhalten">⏹</button><div id="fab"><button class="b" id="camTop" title="Von oben">🗺️</button><button class="b" id="cutBtn" title="Höhe">▤</button></div><input type="range" id="cutY" min="-64" max="319" value="319" hidden><span class="badge" id="cutLbl" hidden></span><div id="pickBar" hidden></div><div id="worldMsg" hidden></div></div>
 
 <div id="sheet" hidden>
 <div class="row between" id="sheetHead"><div class="row" id="seg"></div><button class="b" id="sheetClose" title="Schließen">✕</button></div>
@@ -631,6 +632,32 @@ function onProbe(m) { // the worker cannot cancel a probe: only the answer to th
 $('camTop').onclick = () => view?.topDown(view.camera.getWorldDirection(new THREE.Vector3()).y > -0.999);
 $('conn').onclick = () => { const s = view?.stats(); if (s) say(`${s.chunks} Chunks · ${String(s.tris).replace(/\B(?=(\d{3})+$)/g, ' ')} Dreiecke`); };
 $('looseChip').onclick = () => { looseOn = !looseOn; store.set('looseOn', looseOn); worker.postMessage({t: 'loose', on: looseOn}); worldMsg(); };
+// the danger map: mobs from the hub every 2 s while the tab is seen and the chip is on; a click cycles all -> without animals -> off
+let mobsOn = store.get('mobsOn', 2), mobTxt = '?', mobBusy = false; // mobTxt: the hostiles in the answer, '?' when unknown, a trailing '?' when the sample missed chunks of the box
+function mobChip() {
+  const c = $('mobChip');
+  c.textContent = mobsOn ? `👾 ${mobTxt}${mobsOn === 1 ? ' · ohne Tiere' : ''}` : '👾 aus';
+  c.classList.toggle('sel', mobsOn > 0);
+}
+async function pollMobs() {
+  if (document.hidden || !mobsOn || !layers || mobBusy) return;
+  mobBusy = true;
+  const on = mobsOn, {x, z} = view.center(), r = view.viewR * 16;
+  let a = null;
+  try {
+    const res = await fetch(`/api/world/mobs?x1=${Math.floor(x - r)}&y1=-64&z1=${Math.floor(z - r)}&x2=${Math.floor(x + r)}&y2=319&z2=${Math.floor(z + r)}${on === 1 ? '&class=hostile,neutral' : ''}&brief=1`);
+    if (res.ok) a = await res.json();
+  } catch {}
+  mobBusy = false;
+  if (on !== mobsOn) return; // the chip was clicked meanwhile: this answer is for the old state
+  const c = a?.covered, ok = c?.sampled > 0;
+  if (ok) layers.mobs(a.mobs); else layers.mobs([]); // no answer, an error or nothing sampled: no markers, count unknown
+  mobTxt = ok ? `${a.mobs.filter((m) => m.class === 'hostile').length}${c.sampled < c.total ? '?' : ''}` : '?';
+  mobChip();
+}
+$('mobChip').onclick = () => { mobsOn = (mobsOn + 2) % 3; store.set('mobsOn', mobsOn); if (!mobsOn && layers) layers.mobs([]); mobChip(); pollMobs(); };
+mobChip();
+setInterval(pollMobs, 2000);
 
 // ---- chests ----
 let chests = [];

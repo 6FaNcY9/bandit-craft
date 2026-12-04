@@ -116,14 +116,15 @@
       cam.x += -c * dx * k - s * f;
       cam.z += s * dx * k - c * f;
     }
-    const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), v = new THREE.Vector3();
+    const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), v = new THREE.Vector3(), pickables = []; // pickables: meshes a tap can hit before the terrain (the layers add theirs)
     function pick(px, py) {
       const b = canvas.getBoundingClientRect();
       ndc.set(((px - b.left) / b.width) * 2 - 1, 1 - ((py - b.top) / b.height) * 2);
       ray.setFromCamera(ndc, camera);
       ray.far = scene.fog.far; // nothing behind the fog
-      const hit = ray.intersectObject(terrain, true)[0];
-      if (hit) { const p = hit.point, n = hit.face.normal; onPick(Math.floor(p.x - n.x * 0.5), Math.floor(p.y - n.y * 0.5), Math.floor(p.z - n.z * 0.5)); }
+      const hit = ray.intersectObject(terrain, true)[0], top = ray.intersectObjects(pickables, false)[0];
+      if (top && (!hit || top.distance <= hit.distance)) top.object.userData.onPick(top.instanceId); // not through a hill: a mob under the ground stays under the tap
+      else if (hit) { const p = hit.point, n = hit.face.normal; onPick(Math.floor(p.x - n.x * 0.5), Math.floor(p.y - n.y * 0.5), Math.floor(p.z - n.z * 0.5)); }
     }
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('pointerdown', (e) => {
@@ -175,7 +176,8 @@
     function topDown(on) { cam.el = on ? 1.55 : 0.9; moved(); }
 
     moved();
-    return {flyTo, level, topDown, draw, project, onWorker, stats, scene, camera};
+    const center = () => ({x: cam.x, z: cam.z});
+    return {flyTo, level, topDown, draw, project, onWorker, stats, scene, camera, viewR, center, pickables};
   }
 
   (self.OV = self.OV || {}).makeView = makeView;
