@@ -8,6 +8,7 @@ const {isMainThread, parentPort, workerData} = require('node:worker_threads');
 const {decodeBatch, encodeBatch, decodeSection, SY_MIN, SY_MAX} = require('./worldsection');
 const {makeQuery, parseBox, BadQuery, TooBig} = require('./worldquery');
 const {openStore} = require('./worldstore');
+const {makeMobs, Unreachable} = require('./worldmobs');
 
 const JSON_TYPE = 'application/json';
 const R_MAX = 8, CHANGES_LIMIT = 1024, CHUNK_MAX = 1875000; // 30M / 16
@@ -87,6 +88,10 @@ function makeModel({store, fetch, url, token, area, now = Date.now, lru = 2048, 
     } catch { return null; }
   }
   const down = (extra) => json(502, {error: 'plugin unreachable', ...extra});
+  const mobs = makeMobs({now, fetchSample: async () => {
+    const r = await plugin('mobs');
+    try { return r?.status === 200 ? JSON.parse(r.body) : null; } catch { return null; }
+  }});
 
   const ops = {
     sections(a) {
@@ -117,6 +122,12 @@ function makeModel({store, fetch, url, token, area, now = Date.now, lru = 2048, 
     async sample(a) {
       const p = new URLSearchParams(Object.entries({n: a.n, seed: a.seed, box: a.box}).filter(([, v]) => v !== undefined)).toString();
       return (await plugin('sample' + (p && '?' + p))) ?? down();
+    },
+    async mobs(a) {
+      try {
+        const out = json(200, await mobs.query(a));
+        return a.brief === '1' ? {...out, body: zlib.gzipSync(out.body), gzip: true} : out; // the view's form
+      } catch (e) { if (e instanceof Unreachable) return down(); throw e; }
     },
     async stats() {
       const r = await plugin('stats');

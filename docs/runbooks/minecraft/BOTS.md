@@ -204,7 +204,7 @@ The v1 chest menus (CommandPanels `/bots`, `botmenu`) and the `pa data` push and
   and `systemctl restart mc-bridge-botui.socket` after a port change. Nothing happens on Shift + F: the player is not a viewer.
 - Test stand without a server of the lab: `tools/botui-stand/stand.sh up` (local Paper on 127.0.0.1:25599, token "stand-token"), the e2e scripts beside it.
 - Block model: `WORLD_AREA="x,z,radius"` (blocks, e.g. `-270,-20,320`, radius at most 1024; needs `BOTUI_URL` and `STATE_DIR`) makes the hub pull the plugin's
-  chunk sections into `STATE_DIR/world` (`app/worldmodel.js`) and serve them, behind the dashboard login, as `GET /api/world/{sections,changes,blocks,height,materials,sample,stats}`;
+  chunk sections into `STATE_DIR/world` (`app/worldmodel.js`) and serve them, behind the dashboard login, as `GET /api/world/{sections,changes,blocks,height,materials,mobs,sample,stats}`;
   `/api/state` carries `worldSeq`. Off by default: unset, every route answers 503 `{"error":"world model is off"}`. Blocks the hub changes over RCON
   (`fill`, `setblock` with absolute coordinates) are re-read at once; `/api/debug` also shows `loopDelayMs` (event-loop delay, last full minute).
   Wiping the hub's world store (`STATE_DIR/world`) needs a Paper restart too: the plugin only resends sections whose hash changed.
@@ -514,6 +514,23 @@ the dashboard. Positions are sampled every 500 ms (rounded to 0.01) and kept for
 30 s. The bot cards also show "pulled back N x in 30 s" when it is not zero.
 
 `GET /api/scaffold` (same login) returns per bot `{pillars: [[x,y,z,block]], stray: [[x,y,z,block,tries]]}`, the scaffold cells it still has to dig back (the snapshot's `scaffold` counts them); a worker bot's come from its `.scaffold-<name>.json` in the schematics folder, up to 10 s old.
+
+### Server mobs: `GET /api/world/mobs` (danger map)
+
+The plugin samples the mobs of every entity-ticking chunk (the ones a player or bot keeps loaded) and the hub cuts that
+sample to a box (same login as the rest of `/api/world/*`):
+
+```bash
+curl -s 'http://127.0.0.1:8095/api/world/mobs?x1=-300&y1=-64&z1=-60&x2=-250&y2=100&z2=-20&class=hostile,neutral' | jq '{age_ms, covered: (.covered | {sampled, total}), mobs: [.mobs[] | {type, x, y, z}]}'
+```
+
+Answer: `{mobs: [{id, type, class, danger, x, y, z}], age_ms, source: "server", covered: {sampled, total, chunks_missing: [[cx, cz], …]}}`.
+`class` is `hostile`, `neutral` and/or `passive` (comma list; unknown name 400); `danger` is set for the neutral kinds that still
+attack a bot (enderman, spiders). A box side over 512 blocks in x or z is 413, a plugin that does not answer 502.
+
+- **`covered.total > covered.sampled` means unknown, not safe.** An empty `mobs` only says "none seen" for the chunks that were sampled; `chunks_missing` lists the others.
+- `age_ms` is the sample's age; the hub reuses one for 1 s. Older than 3 s (or no pass finished since the plugin started, `age_ms: null`) the answer is `mobs: []`, `sampled: 0` and every chunk missing.
+- At most 2000 mobs, in the plugin's order. `brief=1` is the view's form: gzipped, without `chunks_missing`.
 
 ### Discord: `/api/remote/` (2026-11-11)
 

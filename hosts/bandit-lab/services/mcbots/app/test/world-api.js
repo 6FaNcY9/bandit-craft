@@ -35,6 +35,7 @@ assert.deepStrictEqual(dirtyBoxes('minecraft:list'), []);
   const gz = await handle('GET', u('/api/world/sections?cx=0&cz=0&r=1'), {request: async () => ({status: 200, type: 'application/octet-stream', body: Buffer.alloc(1), gzip: true})});
   assert.strictEqual(gz[1]['Content-Encoding'], 'gzip');
   assert.strictEqual((await handle('GET', u('/api/world/stats'), model))[1]['Content-Encoding'], undefined);
+  assert.deepStrictEqual(JSON.parse((await handle('GET', u('/api/world/mobs?x1=1&y1=2&z1=3&x2=4&y2=5&z2=6&class=hostile&brief=1'), model))[2]).args, {x1: '1', y1: '2', z1: '3', x2: '4', y2: '5', z2: '6', class: 'hostile', brief: '1'}, 'mobs forwards its query raw');
 
   // only the documented arguments reach the worker: changes gets `since` (no limit), sample n/seed/box
   asked.length = 0;

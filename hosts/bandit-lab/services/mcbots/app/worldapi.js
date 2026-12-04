@@ -30,9 +30,9 @@ const withDirty = (call, onBox) => async (commands) => {
   return out;
 };
 
-// Which query parameters each route forwards; blocks/height/materials take theirs raw (the worker parses and bounds them).
+// Which query parameters each route forwards; blocks/height/materials/mobs take theirs raw (the worker parses and bounds them).
 const PARAMS = {sections: ['cx', 'cz', 'r'], changes: ['since'], sample: ['n', 'seed', 'box'], stats: []};
-const RAW = new Set(['blocks', 'height', 'materials']);
+const RAW = new Set(['blocks', 'height', 'materials', 'mobs']);
 const send = (code, obj) => [code, {'Content-Type': 'application/json'}, JSON.stringify(obj)];
 
 // GET /api/world/<op>?... -> [status, headers, body]; model is null when the world model is off.
