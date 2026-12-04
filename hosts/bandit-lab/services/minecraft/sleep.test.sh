@@ -32,6 +32,8 @@ idle='{"bots":[{"name":"bot1","job":"guard -271 66 -212 16","queued":0},{"name":
 [ -z "$(echo 'There are 2 of a max of 16 players online: bot12, EM_Trader' | run real-players)" ]
 [ -z "$(echo 'There are 0 of a max of 16 players online: ' | run real-players)" ]
 [ "$(echo 'There are 1 of a max of 16 players online: §abot123' | run real-players)" = bot123 ] # three digits are no bot
+[ -z "$(echo 'There are 2 of a max of 16 players online: [Arbeiter·Bergbau] bot20, §6[Agent·Sammler] §fbot1' | run real-players)" ] # team prefixes
+[ "$(echo 'There are 1 of a max of 16 players online: [Owner] fancy8869' | run real-players)" = fancy8869 ]
 [ "$(echo "$idle" | run busy-bots)" = 0 ]
 [ "$(echo '{"bots":[{"name":"bot1","job":"mine iron_ore 64","queued":0}]}' | run busy-bots)" = 1 ]
 [ "$(echo '{"bots":[{"name":"bot1","job":"guard 1 2 3","queued":2}]}' | run busy-bots)" = 1 ]

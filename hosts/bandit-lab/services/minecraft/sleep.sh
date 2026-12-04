@@ -22,7 +22,8 @@ standing_re='^(guard|trade|shift|treefarm|wheatfarm|cropfarm|animalfarm)$'
 
 # stdin: an RCON `list` reply ("There are 2 of a max of 16 players online: bot1, fancy8869"); prints the real players.
 real_players() {
-  sed -e 's/§.//g' | sed -n 's/^.*players online: *//p' | tr ',' '\n' | sed -e 's/^ *//' -e 's/ *$//' | { grep -v -E -e "$bot_re" -e '^$' || true; }
+  # Entries are display names with team prefixes ("[Arbeiter·Bergbau] bot20"); names have no spaces, so keep the last word.
+  sed -e 's/§.//g' | sed -n 's/^.*players online: *//p' | tr ',' '\n' | sed -e 's/^ *//' -e 's/ *$//' -e 's/.* //' | { grep -v -E -e "$bot_re" -e '^$' || true; }
 }
 
 # stdin: the hub's /api/remote/fleet; prints how many bots have a finite job running or anything queued.
