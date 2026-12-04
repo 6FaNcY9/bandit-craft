@@ -34,12 +34,16 @@ in
     cp ${./FeedQueue.java} FeedQueue.java
     cp ${./FeedQueueCheck.java} FeedQueueCheck.java
     cp ${./WorldFeed.java} WorldFeed.java
-    javac --release 25 -proc:none -Xlint:all,-classfile,-processing -Werror -cp 'libs/*' -d classes BotUi.java BotMap.java SectionCodec.java FeedQueue.java WorldFeed.java
+    cp ${./MobClass.java} MobClass.java
+    cp ${./MobSample.java} MobSample.java
+    cp ${./MobSampleCheck.java} MobSampleCheck.java
+    javac --release 25 -proc:none -Xlint:all,-classfile,-processing -Werror -cp 'libs/*' -d classes BotUi.java BotMap.java SectionCodec.java FeedQueue.java WorldFeed.java MobClass.java MobSample.java
     # The check runs here but stays out of the jar: it is compiled into its own directory.
     mkdir checks
-    javac --release 25 -proc:none -Xlint:all,-classfile,-processing -Werror -cp classes -d checks SectionCodecCheck.java FeedQueueCheck.java
+    javac --release 25 -proc:none -Xlint:all,-classfile,-processing -Werror -cp classes -d checks SectionCodecCheck.java FeedQueueCheck.java MobSampleCheck.java
     java -ea -cp classes:checks botui.SectionCodecCheck ${../../mcbots/app/test/fixtures/world-sections.bin}
     java -ea -cp classes:checks botui.FeedQueueCheck
+    java -ea -cp classes:checks botui.MobSampleCheck
     cp ${./plugin.yml} classes/plugin.yml
     jar --create --file $out --date 1980-01-01T00:00:02Z -C classes .
   ''
