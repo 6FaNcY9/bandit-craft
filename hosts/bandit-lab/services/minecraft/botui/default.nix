@@ -36,8 +36,9 @@ in
     cp ${./WorldFeed.java} WorldFeed.java
     cp ${./MobClass.java} MobClass.java
     cp ${./MobSample.java} MobSample.java
+    cp ${./MobFeed.java} MobFeed.java
     cp ${./MobSampleCheck.java} MobSampleCheck.java
-    javac --release 25 -proc:none -Xlint:all,-classfile,-processing -Werror -cp 'libs/*' -d classes BotUi.java BotMap.java SectionCodec.java FeedQueue.java WorldFeed.java MobClass.java MobSample.java
+    javac --release 25 -proc:none -Xlint:all,-classfile,-processing -Werror -cp 'libs/*' -d classes BotUi.java BotMap.java SectionCodec.java FeedQueue.java WorldFeed.java MobClass.java MobSample.java MobFeed.java
     # The check runs here but stays out of the jar: it is compiled into its own directory.
     mkdir checks
     javac --release 25 -proc:none -Xlint:all,-classfile,-processing -Werror -cp classes -d checks SectionCodecCheck.java FeedQueueCheck.java MobSampleCheck.java

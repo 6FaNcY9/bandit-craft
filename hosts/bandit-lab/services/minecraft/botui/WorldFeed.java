@@ -73,6 +73,7 @@ final class WorldFeed implements Listener {
     private final World world;
     private final long boot;
     private final FeedQueue queue;
+    private final MobFeed mobs;
     private final ExecutorService encoder = Executors.newSingleThreadExecutor(Thread.ofPlatform().name("botui-world").daemon().factory());
     private final HashMap<String, String> stripped = new HashMap<>(); // encoder thread only
     private final AtomicInteger waiting = new AtomicInteger(); // snapshots handed to the encoder and not finished
@@ -94,18 +95,21 @@ final class WorldFeed implements Listener {
         this.world = world;
         this.boot = boot;
         this.queue = new FeedQueue(boot);
+        this.mobs = new MobFeed(plugin, world);
     }
 
     void start() {
         Bukkit.getPluginManager().registerEvents(this, plugin);
         minuteAt = System.nanoTime();
         task = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 1, 1);
+        mobs.start();
     }
 
     /** Main thread (onDisable). Waits at most 2 s for the encoder to finish the chunk it is on. */
     void stop() {
         stopped = true;
         if (task != null) task.cancel();
+        mobs.stop();
         HandlerList.unregisterAll(this);
         encoder.shutdownNow();
         try {
@@ -375,7 +379,7 @@ final class WorldFeed implements Listener {
     void handle(HttpExchange x, String path) throws Exception {
         String method;
         switch (path) {
-            case "/world/pull", "/world/sample", "/world/stats" -> method = "GET";
+            case "/world/pull", "/world/sample", "/world/stats", "/world/mobs" -> method = "GET";
             case "/world/dirty" -> method = "POST";
             default -> {
                 BotUi.reply(x, 404, BotUi.error("not found"));
@@ -398,6 +402,7 @@ final class WorldFeed implements Listener {
                 case "/world/sample" -> sample(x, Integer.parseInt(q.get("n")), q.containsKey("seed") ? Long.parseLong(q.get("seed")) : System.nanoTime(),
                     q.containsKey("box") ? ints(q.get("box"), 6) : null);
                 case "/world/dirty" -> dirty(x);
+                case "/world/mobs" -> mobs.handle(x);
                 default -> stats(x);
             }
         } catch (IllegalArgumentException e) { // NumberFormatException included; thrown before any reply is sent
@@ -533,6 +538,7 @@ final class WorldFeed implements Listener {
         o.put("sent", sent.get());
         o.put("failed", failed.get());
         o.put("encoderWaiting", waiting.get());
+        mobs.stats(o);
         BotUi.reply(x, 200, o);
     }
 }
