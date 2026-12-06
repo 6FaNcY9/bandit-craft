@@ -3,11 +3,17 @@ $base = 'C:\bandit-ai'
 $port = 28083
 $session = 1
 $pidFile = Join-Path $env:TEMP "bandit-watch-test-$PID.pid"
+$status = Join-Path $env:TEMP "bandit-watch-test-$PID"
+$null = New-Item -ItemType Directory $status -Force
+$shareFile = Join-Path $status 'no-share.txt'
+$profileFile = Join-Path $status 'gpu-profile.json'
+$GpuPercent = 0
+$TestPort = 0
 $tokens = $null
 $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'watch.ps1'), [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw $errors[0] }
-foreach ($name in @('Listeners', 'Servers', 'PickMode', 'ServerMode', 'Packets')) {
+foreach ($name in @('Listeners', 'Servers', 'PickMode', 'ServerMode', 'Packets', 'Write-LogChanged', 'BatchCap', 'HeatProfile', 'Publish')) {
     $definition = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
     . ([scriptblock]::Create($definition.Extent.Text))
 }
@@ -18,10 +24,16 @@ function ConvertFrom-Json {
     param([Parameter(ValueFromPipeline)]$InputObject)
     process {
         $record = Microsoft.PowerShell.Utility\ConvertFrom-Json $InputObject
-        $record.CreationDate = ([datetime]$record.CreationDate).ToString('o')
+        if ($record.PSObject.Properties['CreationDate']) { $record.CreationDate = ([datetime]$record.CreationDate).ToString('o') }
         $record
     }
 }
+$script:lastLog = @{}
+$script:logged = @()
+function Write-Log($message) { $script:logged += $message }
+function GpuSensors { @{ Temp = $null; Fan = $null } }
+class BanditWindow { static [uint32] IdleSeconds() { return 3600 } }
+function Share { (Get-Content "$status\gpu.json" -Raw | Microsoft.PowerShell.Utility\ConvertFrom-Json).share }
 function Assert($condition, $message) { if (-not $condition) { throw $message } }
 $created = [datetime]'2026-10-10T13:00:00'
 $script:processes = @(
@@ -50,6 +62,8 @@ try {
     foreach ($r in 'training', 'paused by the owner', 'another console session (or no console)', 'probe failed: x') {
         Assert ($null -eq (PickMode $r)) "Reason '$r' must stop the server"
     }
+    Assert ((PickMode 'probe failed: Unrecognized GPU counter' 'shared') -eq 'shared') 'A failed probe keeps the running mode'
+    Assert ((PickMode 'probe failed: x' 'full') -eq 'full') 'A failed probe keeps a full server'
     $script:freeSince = (Get-Date).AddMinutes(-1)
     # Codex R8-5: also when the shared server died meanwhile, a restart within the 5 minutes stays shared
     Assert ((PickMode $null) -eq 'shared') 'Free < 5 min after a game stays shared'
@@ -81,6 +95,30 @@ try {
     Assert ((Packets 0.9 79 60 $t0.AddHours(6.2) $cfg) -eq 0.9) 'Default: back at work'
     Assert ((Packets 0.9 $null $null $t0.AddHours(7) $cfg) -eq 0.9) 'Default: no sensor, no guard'
     'PASS: heat profiles (albert: 15 min packets, quiet fans, rest until cool; slayer: on until 90 C)'
+    $script:packet = $null; $script:resting = $false; $script:quiet = 1.0
+    Publish $null
+    Assert ((Share) -eq 1) 'Idle free PC publishes the whole GPU'
+    foreach ($r in 'game cs2.exe', 'fullscreen window', 'non-llama GPU 30%') {
+        Publish $r
+        Assert ((Share) -eq 0.5) "Busy reason '$r' caps the share by BatchCap even without recent input"
+    }
+    Set-Content $profileFile '{ not json'
+    $script:logged = @()
+    Remove-Item "$status\gpu.json"
+    Publish $null; Publish $null
+    Assert ((Share) -eq 1) 'A broken heat profile falls back to defaults and gpu.json keeps updating'
+    Assert ($script:logged.Count -eq 1 -and $script:logged[0] -like 'heat profile unreadable*') 'A broken profile is logged once'
+    Set-Content $profileFile '{"packetMinutes": 15}'
+    Publish $null
+    Set-Content $profileFile '{ not json'
+    Publish $null
+    Assert ($script:logged.Count -eq 2) 'Fixed then broken again logs again'
+    Remove-Item $profileFile
+    $script:logged = @()
+    foreach ($m in 'error: a', 'error: a', 'error: b', 'error: b', $null, 'error: b') { Write-LogChanged 'error' $m }
+    Assert (($script:logged -join ',') -eq 'error: a,error: b,error: b') 'A repeated error logs only when it changes or comes back'
+    'PASS: publish caps busy share, broken heat profile, error log dedup'
 } finally {
     Remove-Item $pidFile -ErrorAction SilentlyContinue
+    Remove-Item $status -Recurse -ErrorAction SilentlyContinue
 }

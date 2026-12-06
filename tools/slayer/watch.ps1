@@ -29,6 +29,12 @@ function Write-Log($message) {
     if ((Test-Path $log) -and (Get-Item $log).Length -ge 5MB) { Move-Item $log "$log.1" -Force }
     Add-Content $log "$(Get-Date -Format o) port=$port $message"
 }
+# Logs a repeating problem once per new message instead of every 15 s cycle; $null resets the key.
+$script:lastLog = @{}
+function Write-LogChanged($key, $message) {
+    if ($message -and $script:lastLog[$key] -ne $message) { Write-Log $message }
+    $script:lastLog[$key] = $message
+}
 $pidFile = "$runtime\watch-$port.pid"
 # What this PC gives the lab's batch work (replay, judge) is published every cycle as gpu.json in this
 # folder, which llama-server serves (--path) through the tunnel; the lab paces itself by its share.
@@ -68,7 +74,9 @@ function Servers($listeners) {
 # all-layers server. $null stops the server (training, another console session, probe failures). Back
 # to full only after 5 min of a free PC, so alt-tabbing does not restart the server; that holds for a
 # server started anew in those minutes too (Codex R8-5: a shared server that died went straight to full).
-function PickMode($reason) {
+# A failed probe keeps the running server's mode ($current) and starts none.
+function PickMode($reason, $current = $null) {
+    if ($reason -like 'probe failed:*') { return $current }
     if ($reason -and $reason -notmatch '^(fullscreen window|game |non-llama GPU)') { return $null }
     if (-not $reason -and $script:freeSince -and ((Get-Date) - $script:freeSince).TotalMinutes -lt 5) { return 'shared' }
     if ($reason) { return 'shared' }
@@ -87,10 +95,17 @@ function BatchCap {
 }
 function HeatProfile {
     $cfg = @{ packetMinutes = 0; quietFan = 100; maxTemp = 90; resumeTemp = 80; strict = $false }
-    if (Test-Path $profileFile) {
-        $c = Get-Content $profileFile -Raw | ConvertFrom-Json
-        foreach ($k in 'packetMinutes', 'quietFan', 'maxTemp', 'resumeTemp') { if ($c.$k -is [ValueType]) { $cfg[$k] = [double]$c.$k } }
-        $cfg.strict = $true
+    try {
+        if (Test-Path $profileFile) {
+            $c = Get-Content $profileFile -Raw | ConvertFrom-Json
+            foreach ($k in 'packetMinutes', 'quietFan', 'maxTemp', 'resumeTemp') { if ($c.$k -is [ValueType]) { $cfg[$k] = [double]$c.$k } }
+            $cfg.strict = $true
+        }
+        Write-LogChanged 'profile' $null
+    } catch {
+        # A broken profile must not stop gpu.json: default values until it is fixed.
+        Write-LogChanged 'profile' "heat profile unreadable, using defaults: $($_.Exception.Message)"
+        $cfg = @{ packetMinutes = 0; quietFan = 100; maxTemp = 90; resumeTemp = 80; strict = $false }
     }
     return $cfg
 }
@@ -112,13 +127,13 @@ function Packets([double]$share, $temp, $fan, [datetime]$now, $cfg) {
     return $share * $script:quiet
 }
 # share (0..1): the GPU the PC's own programs leave free, capped by BatchCap while someone uses the PC
-# and by the heat profile.
-function Publish {
+# or busy (a game, a fullscreen window: a gamepad leaves no input time) and by the heat profile.
+function Publish($reason) {
     try {
         $others = if ($null -ne $GpuPercent) { $GpuPercent } else { GpuUse @(LlamaPids) }
         $idle = if ($TestPort) { 0 } else { [BanditWindow]::IdleSeconds() }
-        $share = [Math]::Max(0, 100 - $others) / 100
-        if ($idle -lt 300) { $share = [Math]::Min($share, (BatchCap) / 100) }
+        $share = [Math]::Max(0, 100 - $others) / 100.0 # a double: Min(1, 0.5) on an int rounds the cap away
+        if ($idle -lt 300 -or $reason) { $share = [Math]::Min($share, (BatchCap) / 100) }
         $info = @{ others = $others; idle = $idle }
         $sensors = if ($TestPort) { @{ Temp = $null; Fan = $null } } else { GpuSensors }
         $share = Packets $share $sensors.Temp $sensors.Fan (Get-Date) (HeatProfile)
@@ -171,15 +186,17 @@ try {
             if (-not $reason) { $reason = Busy }
         } catch { $reason = "probe failed: $($_.Exception.Message)" }
         if ($reason) { $script:freeSince = $null } elseif (-not $script:freeSince) { $script:freeSince = Get-Date }
-        Publish
+        Publish $reason
         try {
             $listeners = @(Listeners)
             $servers = @(Servers $listeners)
-            $mode = PickMode $reason
+            $mode = PickMode $reason $(if ($servers.Count) { ServerMode $servers[0] })
             if (-not $mode) {
                 foreach ($server in $servers) {
-                    Stop-Process -Id $server.ProcessId -ErrorAction Stop
-                    Write-Log "stopped PID $($server.ProcessId): $reason"
+                    try {
+                        Stop-Process -Id $server.ProcessId -ErrorAction Stop
+                        Write-Log "stopped PID $($server.ProcessId): $reason"
+                    } catch { Write-LogChanged "stop-$($server.ProcessId)" "could not stop PID $($server.ProcessId): $($_.Exception.Message)" }
                 }
                 foreach ($listener in $listeners) {
                     if ($servers.ProcessId -notcontains $listener.OwningProcess) {
@@ -188,7 +205,9 @@ try {
                 }
             } elseif ($servers | Where-Object { (ServerMode $_) -ne $mode }) {
                 foreach ($server in $servers) {
-                    Stop-Process -Id $server.ProcessId -ErrorAction Stop
+                    try {
+                        Stop-Process -Id $server.ProcessId -ErrorAction Stop
+                    } catch { Write-LogChanged "stop-$($server.ProcessId)" "could not stop PID $($server.ProcessId): $($_.Exception.Message)"; continue }
                     Write-Log "switching to ${mode}: $(if ($reason) { $reason } else { 'PC free for 5 min' })"
                 }
             } elseif (-not $listeners.Count -and -not $servers.Count -and ($serving = Serving)) {
@@ -212,7 +231,8 @@ try {
             } elseif (-not $listeners.Count -and -not $servers.Count) {
                 if (-not $script:modelFailureLogged) { Write-Log "model missing or checksum mismatch; inference disabled"; $script:modelFailureLogged = $true }
             }
-        } catch { Write-Log "error: $($_.Exception.Message)" }
+            Write-LogChanged 'error' $null
+        } catch { Write-LogChanged 'error' "error: $($_.Exception.Message)" }
         if (-not $Once) { Start-Sleep -Milliseconds ([Math]::Max(0, 15000 - [int]$cycle.ElapsedMilliseconds)) }
     } while (-not $Once)
 } finally {
