@@ -12,16 +12,22 @@ in {
     slayerTunnel.enable = lib.mkEnableOption "idle Slayer PC inference over a loopback SSH tunnel";
     inferenceHosts = lib.mkOption {
       default = {};
-      description = "Gaming PCs serving Andy on loopback port 8081; each needs an existing <name>-tunnel-key SOPS secret.";
-      type = lib.types.attrsOf (lib.types.submodule {
+      description = "Gaming PCs serving Andy on loopback port 8081; each needs an existing SOPS secret (keySecret, default <name>-tunnel-key).";
+      type = lib.types.attrsOf (lib.types.submodule ({name, ...}: {
         options = {
           enable = lib.mkEnableOption "this inference tunnel";
-          address = lib.mkOption {type = lib.types.strMatching "100\\.[0-9]+\\.[0-9]+\\.[0-9]+";};
+          # Tailscale (100.x) or the home LAN (192.168.0.x, slayer-live: the RAM live stick has no Tailscale).
+          address = lib.mkOption {type = lib.types.strMatching "100\\.[0-9]+\\.[0-9]+\\.[0-9]+|192\\.168\\.0\\.[0-9]+";};
           user = lib.mkOption {type = lib.types.strMatching "[a-zA-Z0-9_.-]+";};
           hostKey = lib.mkOption {type = lib.types.str;};
           localPort = lib.mkOption {type = lib.types.port;};
+          # Several entries may share one key (slayer and slayer-live are the same PC).
+          keySecret = lib.mkOption {
+            type = lib.types.str;
+            default = "${name}-tunnel-key";
+          };
         };
-      });
+      }));
     };
   };
   config = {
@@ -40,6 +46,15 @@ in {
       hostKey = lib.mkDefault pcs.albert.hostKey;
       localPort = lib.mkDefault 18082;
     };
+    # slayer booted from the RAM live stick (ram-live slave.nix): LAN address, own fixed host key,
+    # the same tunnel key as slayer. bandit-nix enables it.
+    bandit-lab.inferenceHosts.slayer-live = {
+      address = lib.mkDefault "192.168.0.100";
+      user = lib.mkDefault "tunnel";
+      hostKey = lib.mkDefault "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK2483X/UdyXELp1xTVpr3p+zIyTLc6G1v9uT/8ZW4Hk";
+      localPort = lib.mkDefault 18083;
+      keySecret = lib.mkDefault "slayer-tunnel-key";
+    };
     assertions = [
       {
         assertion = lib.all (name: builtins.match "[a-z][a-z0-9_-]{0,24}" name != null) (builtins.attrNames hosts);
@@ -50,7 +65,7 @@ in {
         message = "Inference hosts must have distinct local ports.";
       }
     ];
-    sops.secrets = lib.mapAttrs' (name: _: lib.nameValuePair "${name}-tunnel-key" {}) hosts;
+    sops.secrets = lib.genAttrs (lib.unique (map (h: h.keySecret) (builtins.attrValues hosts))) (_: {});
     programs.ssh.knownHosts = named (_: host: {
       hostNames = [host.address];
       publicKey = host.hostKey;
@@ -84,7 +99,7 @@ in {
             fi
           done
         '';
-        LoadCredential = "${name}-tunnel-key:${config.sops.secrets."${name}-tunnel-key".path}";
+        LoadCredential = "${name}-tunnel-key:${config.sops.secrets.${host.keySecret}.path}";
         # ssh needs a passwd entry (getpwuid); DynamicUser broke authentication.
         User = "${name}-tunnel";
         Group = "${name}-tunnel";
