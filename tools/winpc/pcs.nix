@@ -1,6 +1,6 @@
-# The gaming PCs the laptop administers (pc-admin.nix) and the lab tunnels to for Andy
-# (hosts/bandit-lab/services/llamacpp/slayer-tunnel.nix): tailnet address, Windows account, SSH host
-# key.
+# The gaming PCs the laptop administers (pc-admin.nix): tailnet address, Windows account, SSH host
+# key. The lab's tunnels to them moved to the private bandit-cluster repo (master/pcs.nix there is a
+# copy of this file: keep both equal).
 {
   albert = {
     address = "100.98.68.118";

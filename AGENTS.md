@@ -28,7 +28,7 @@ those PCs (slayer watcher, PC manager). Split out of `bandit-nix` on 2026-10-12 
 | Flake outputs | `flake.nix` (`nixosModules.lab`, `checks`) |
 | Minecraft server, proxy, sandbox, menus, kits | `hosts/bandit-lab/services/minecraft/` (`kits.nix`, `commandpanels/`, `stage.sh`), `docs/runbooks/minecraft/{ADMIN,PROXY,PANEL,MIGRATION}.md` |
 | Bots (hub, dashboard, jobs, plan) | `hosts/bandit-lab/services/mcbots/` (`app/`, tests `app/test.js` runs `app/test/<topic>.js`), `docs/runbooks/minecraft/BOTS.md` |
-| Model serving | `hosts/bandit-lab/services/ollama/`, `hosts/bandit-lab/services/llamacpp/` (PC tunnels) |
+| Model serving | `hosts/bandit-lab/services/ollama/`, `hosts/bandit-lab/services/llamacpp/` (the PC tunnels moved to the private repo bandit-cluster) |
 | Gaming PCs (Windows) | `tools/slayer/` (watcher, installer, tests, README), `tools/winpc/` (PC manager) |
 | Plans and designs | `docs/specs/` |
 

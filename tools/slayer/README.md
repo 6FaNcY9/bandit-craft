@@ -172,7 +172,8 @@ profile file a missing temperature reading (`nvidia-smi`) means no work.
 
 The existing `bandit-lab.slayerTunnel.enable = true;` remains compatible, with
 Slayer's address, host key, port 18081, system user and `slayer-tunnel-key` secret.
-For another PC, add a host to the lab configuration:
+For another PC, add a host to the lab configuration (the tunnel module lives in the private
+bandit-cluster repo since 2026-12-07):
 
 ```nix
 bandit-lab.inferenceHosts.second = {
