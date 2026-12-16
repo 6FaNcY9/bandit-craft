@@ -6237,6 +6237,40 @@ require('./crafting');
   console.log('production: next chains ok');
 }
 
+{ // Project cards count placed cells, unique chests, and only materials with no acquire plan (main server 2026-10-18).
+  const assert = require('node:assert/strict');
+  const bots = require('./bots');
+  const {projectPlaced, projectChests, projectOwner} = bots;
+  const targets = [
+    {p: {item: 'stone', again: false}}, {p: {item: 'stone', again: false}}, {p: {item: 'oak_slab', again: true}},
+  ];
+  assert.strictEqual(projectPlaced(3, targets, {stone: 1, oak_slab: 2}), 1, 'remaining blocks map to missing cells');
+  const chest = {x: 1, y: 64, z: 2};
+  assert.deepStrictEqual(projectChests({store: chest, chests: [chest, {x: 2, y: 64, z: 2}]}), [chest, {x: 2, y: 64, z: 2}], 'store/chests are unique by position');
+  const data = require('minecraft-data')('26.1');
+  const world = {data, have: {}, stores: [], blockNear: () => null, mobNear: (mob) => mob === 'sheep' ? 20 : null, canKill: (mob) => mob === 'sheep'};
+  assert.deepStrictEqual(projectOwner({white_wool: 4, nether_star: 1}, world), {nether_star: 1}, 'sheep makes wool acquirable; impossible drops stay on the owner list');
+  const build = require('./build'), old = {plan: build.schematicPlan, needed: build.stillNeeded, stock: build.chestStock};
+  const storeChest = {x: 1, y: 64, z: 2}, job = {type: 'produce', args: {file: 'fake.litematic', origin: {x: 0, y: 64, z: 0}, store: storeChest, chests: [storeChest]}};
+  let scans = 0;
+  const pos = {x: 0, y: 64, z: 0, distanceTo: () => 20};
+  const bot = {entity: {position: pos}, game: {dimension: 'overworld'}, registry: data, inventory: {items: () => []}, blockAt: () => ({}), findBlock: () => null,
+    nearestEntity: (match) => { const sheep = {name: 'sheep', position: pos}; return match(sheep) ? sheep : null; }};
+  const runner = {current: job, bot, world: {chests: new Map()}, acquireFailed: new Map(), protectedAreas: []};
+  build.schematicPlan = async () => ({lo: {x: 0, y: 64, z: 0}, hi: {x: 1, y: 64, z: 0}, targets: [{p: {item: 'white_wool'}}, {p: {item: 'white_wool'}}]});
+  build.stillNeeded = () => { scans++; return {white_wool: 1}; };
+  build.chestStock = () => new Map();
+  try {
+    const m = await bots.projectMaterials(runner);
+    assert.deepStrictEqual([m.placed, m.chests, m.counted, m.owner], [1, 1, 1, {}], 'materials show exact remaining cells and do not ask for sheep drops');
+    m.lacking.white_wool = 99;
+    const cached = await bots.projectMaterials(runner);
+    assert.deepStrictEqual(cached.lacking, {white_wool: 1}, 'API consumers cannot mutate the cached result');
+    assert.strictEqual(scans, 1, 'dashboard polls reuse one bot result for a minute');
+  } finally { build.schematicPlan = old.plan; build.stillNeeded = old.needed; build.chestStock = old.stock; }
+  console.log('project materials: progress, chest dedupe, and acquire owner list ok');
+}
+
 // hostilesNear with a height: a mob in a cave far below the target is not near it.
 {
   const assert = require('node:assert/strict');

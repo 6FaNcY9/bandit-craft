@@ -2192,17 +2192,39 @@ const SUPPORT_STOCK = {glass: 320, dirt: 128}; // the crew climbs on glass over 
 // (2026-10-16). One per hopper, 16 at least, the sorter's 320 at most.
 const supportStock = (plan) => ({...SUPPORT_STOCK, glass: Math.min(SUPPORT_STOCK.glass, Math.max(16, plan.targets.filter((t) => t.name === 'hopper').length))});
 
+const PROJECT_MATERIALS_MS = 60000;
+const PROJECT_MATERIALS = new WeakMap();
+function projectPlaced(cells, targets, need) {
+  const left = {...need};
+  let missing = 0;
+  for (const t of targets) {
+    const item = t.p.item;
+    const count = t.p.again ? 2 : 1;
+    if ((left[item] || 0) < count) continue;
+    left[item] -= count;
+    missing++;
+  }
+  return Math.max(0, cells - missing);
+}
+const projectChests = (args) => [...new Map([args.store, ...(args.chests || [])].filter(Boolean).map((c) => [`${c.x},${c.y},${c.z}`, c])).values()];
+function projectOwner(owner, world) {
+  const acquire = require('./acquire');
+  return Object.fromEntries(Object.entries(owner).filter(([item, count]) => acquire.plan({item, count}, world).missing.length));
+}
+
 // For the dashboard: what a bot's schematic project still needs, what its chests hold (as the crew last counted
 // them) and what the bots cannot make (the owner's part). Null unless the bot runs the project and sees its site.
 async function projectMaterials(r) {
   const job = r.current;
   if (!job || !/^(schematic|produce)$/.test(job.type) || !r.bot?.entity) return null;
+  const cached = PROJECT_MATERIALS.get(r.bot);
+  if (cached?.job === job && Date.now() - cached.t < PROJECT_MATERIALS_MS) return {...cached.value, lacking: {...cached.value.lacking}};
   const plan = await buildJob.schematicPlan(SCHEMATIC_DIR, job.args);
   const {Vec3} = require('vec3');
   if (!r.bot.blockAt(new Vec3(Math.floor((plan.lo.x + plan.hi.x) / 2), plan.lo.y, Math.floor((plan.lo.z + plan.hi.z) / 2)))) return null;
   const dim = normDim(r.bot.game?.dimension);
   const need = buildJob.stillNeeded(r.bot, plan);
-  const chests = [job.args.store, ...(job.args.chests || [])].filter(Boolean);
+  const chests = projectChests(job.args);
   const stock = {};
   let counted = 0;
   for (const c of chests) {
@@ -2216,8 +2238,11 @@ async function projectMaterials(r) {
   const {planMaterials, rawUnknown} = require('./recipes');
   const p = planMaterials(lacking, {have: stock});
   const cannot = [...p.unknown, ...p.gather.filter((g) => !productionLib.gatherJob(g.how, 1)).map((g) => g.item)];
-  const owner = rawUnknown(Object.fromEntries(cannot.map((n) => [n, lacking[n] || p.gather.find((g) => g.item === n)?.count || 1])), {have: stock});
-  return {file: job.args.file, origin: job.args.origin, lo: plan.lo, hi: plan.hi, cells: plan.targets.length, need, stock, lacking, owner, chests: chests.length, counted};
+  const raw = rawUnknown(Object.fromEntries(cannot.map((n) => [n, lacking[n] || p.gather.find((g) => g.item === n)?.count || 1])), {have: stock});
+  const result = {file: job.args.file, origin: job.args.origin, lo: plan.lo, hi: plan.hi, cells: plan.targets.length,
+    placed: projectPlaced(plan.targets.length, plan.targets, need), need, stock, lacking, owner: projectOwner(raw, acquireWorld(r)), chests: chests.length, counted};
+  PROJECT_MATERIALS.set(r.bot, {job, t: Date.now(), value: result});
+  return {...result, lacking: {...result.lacking}};
 }
 // "get N of an item" (acquire.js): plan, do the next step, plan again from what the bot has now. A step is done for
 // the whole plan at once (one walk to the trees, not one per log). A mine, hunt or chest step that fails is left out
@@ -3102,4 +3127,4 @@ const JOBS = {
   },
 };
 
-module.exports = {care, hitsNote, supportStock, dropDown, shaftSteps, ironIngots, storedBread, unarm, ensureShovel, projectMaterials, nightShelter, SCHEMATIC_DIR, goNear, settledGoto, useSettledGoto, tailFrom, lightUp, shaftTorchDue, rimTorchDue, explore, layerOrder, stairRing, BotRunner, NAME_RE, VALIDATE, KEEP, keptOf, TOOL_RE, JOBS, unsafeDig, sealFluids, Cancelled, needsWood, digAt, openChest, guardDigs, safeMovements, tossJunk, NATURAL, partnerOf, depositList};
+module.exports = {care, hitsNote, supportStock, projectPlaced, projectChests, projectOwner, dropDown, shaftSteps, ironIngots, storedBread, unarm, ensureShovel, projectMaterials, nightShelter, SCHEMATIC_DIR, goNear, settledGoto, useSettledGoto, tailFrom, lightUp, shaftTorchDue, rimTorchDue, explore, layerOrder, stairRing, BotRunner, NAME_RE, VALIDATE, KEEP, keptOf, TOOL_RE, JOBS, unsafeDig, sealFluids, Cancelled, needsWood, digAt, openChest, guardDigs, safeMovements, tossJunk, NATURAL, partnerOf, depositList};
