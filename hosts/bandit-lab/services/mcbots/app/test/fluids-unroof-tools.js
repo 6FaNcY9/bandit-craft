@@ -440,5 +440,29 @@
   assert.equal(res.y, 30, 'stopped where the water came beside it, not at the band');
   // a column not loaded is not dry
   assert.match(wetColumn(() => null, 0, 0, 64, 0), /^not loaded at 0 64 0/);
+  // outside the base: a water column under the bot (100 0, Y 0..12) moves the dig-down to a dry one near
+  const {dryColumnNear} = require('../bots');
+  const vein = (x, y, z) => (x >= 98 && x <= 102 && Math.abs(z) <= 2 && y >= 0 && y <= 12 ? 'water' : ground(x, y));
+  const at = (cell) => (p) => ({name: cell(p.x, p.y, p.z), getProperties: () => ({})});
+  assert.deepStrictEqual(dryColumnNear(at(ground), [], home, {x: 100, z: 0}, 64, -25), [100, 0], 'dry here: here');
+  assert.deepStrictEqual(dryColumnNear(at(vein), [], home, {x: 100, z: 0}, 64, -25), [96, 0], 'wet here: the nearest dry column');
+  assert.equal(dryColumnNear(at((x, y) => (y === 5 ? 'lava' : ground(x, y))), [], home, {x: 100, z: 0}, 64, -25), null, 'lava everywhere: none');
+  const run2 = async (cell) => {
+    const bot = Object.assign(new EventEmitter(), {entity: {position: new Vec3(100, 64, 0)}, time: {timeOfDay: 1000}, game: {dimension: 'overworld'}, inventory: {items: () => []}});
+    bot.blockAt = (p) => ({name: cell(p.x, p.y, p.z), boundingBox: 'block', position: p, getProperties: () => ({})});
+    const walks = [];
+    bot.pathfinder = {searchRadius: 80, stop() {}, setGoal() {}, goto: async (goal) => {
+      if (goal.y === undefined) { walks.push([goal.x, goal.z]); bot.entity.position = new Vec3(goal.x, 64, goal.z); return; }
+      bot.entity.position = new Vec3(bot.entity.position.x, goal.y, bot.entity.position.z);
+    }};
+    const r = {bot, supplyChest: home, world: {hostilesNear: () => []}, combat: {fit: () => false}, emit() {}, protectedAreas: []};
+    const out = await toBand(r, {type: 'mine', t: {}, args: {}, cancelled: false}, DEEP_BAND.deepslate, 'deepslate').then(() => 'ok', (e) => e.message);
+    return {out, walks, y: bot.entity.position.y};
+  };
+  res = await run2(vein);
+  console.log('DBG', JSON.stringify(res));
+  assert.deepStrictEqual([res.out, res.walks[0], res.y < 0], ['ok', [96, 0], true], 'stepped off the vein, then dug down');
+  res = await run2((x, y) => (y === 5 ? 'water' : ground(x, y)));
+  assert.deepStrictEqual([res.out, res.walks, res.y], ['ok', [], 64], 'all wet: no dig-down, the bot stays on top');
   console.log('descent: dry column, wet shaft stops ok');
 })().catch((e) => { console.error(e); process.exitCode = 1; });

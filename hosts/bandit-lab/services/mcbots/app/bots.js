@@ -2990,6 +2990,15 @@ function descentColumn(blockAt, home, me, margin, top, bottom) {
   }
   throw new Error(`no dry column to dig down beside the base: ${wet.join('; ')}`);
 }
+// Outside the base: the bot's own column when dry, else the nearest dry one within DRY_NEAR (4-block grid, not under the
+// base, not in a protected area). null: none, no dig-down. The aquifer reaches past the base circle.
+const DRY_NEAR = 16;
+function dryColumnNear(blockAt, areas, home, me, top, bottom) {
+  const x0 = Math.floor(me.x), z0 = Math.floor(me.z), cells = [];
+  for (let dx = -DRY_NEAR; dx <= DRY_NEAR; dx += 4) for (let dz = -DRY_NEAR; dz <= DRY_NEAR; dz += 4) cells.push([x0 + dx, z0 + dz]);
+  cells.sort((a, b) => Math.hypot(a[0] - x0, a[1] - z0) - Math.hypot(b[0] - x0, b[1] - z0));
+  return cells.find(([x, z]) => !underBase(home, {x, z}) && !insideAreas(areas || [], x, z) && !wetColumn(blockAt, x, z, top, bottom)) || null;
+}
 // Water or lava in, under or beside the feet or head of a bot digging down: why to stop the shaft, or null.
 function shaftWet(blockAt, pos) {
   const p = pos.floored();
@@ -3011,9 +3020,17 @@ async function toBand(r, job, band, what) {
     const me = bot.entity.position, down = target < me.y;
     if (!down) await leaveBase(r, job, what, 8);
     else {
-      const [x, z] = descentColumn((p) => bot.blockAt(p), r.supplyChest, me, 8, Math.floor(me.y), band[1]);
+      const [x, z] = descentColumn((p) => bot.blockAt(p), r.supplyChest, me, 8, Math.floor(me.y), target);
       await goNear(r, job, x, Math.floor(me.y), z, 3, {xz: true, doing: `walking out of the base for ${what} (nothing is mined under it)`});
     }
+  } else if (target < bot.entity.position.y) {
+    // Water down the column here too: a dry one near, or no dig-down (the caller then mines what is in reach).
+    const me = bot.entity.position, dry = dryColumnNear((p) => bot.blockAt(p), r.protectedAreas, r.supplyChest, me, Math.floor(me.y), target);
+    if (!dry) {
+      r.emit('info', `no dry column within ${DRY_NEAR} blocks to dig down for ${what}: water or lava under it, mining what is in reach`);
+      return;
+    }
+    if (dry[0] !== Math.floor(me.x) || dry[1] !== Math.floor(me.z)) await goNear(r, job, dry[0], Math.floor(me.y), dry[1], 1, {xz: true, doing: `stepping to a dry column at ${dry[0]} ${dry[1]} to dig down for ${what} (water under the last one)`});
   }
   const wet = () => {
     const why = shaftWet((p) => bot.blockAt(p), bot.entity.position);
@@ -4950,4 +4967,4 @@ const JOBS = {
 JOBS.enchant = enchantLib.makeEnchant({nearBlock: craftingLib.nearBlock, goNear, guard, count: crafting.count,
   getMore: (r, job, item, n) => JOBS.get(r, child(job, {type: 'get', args: {item, count: n}}))});
 
-module.exports = {gearPoint, gearOwned, gearSources, MAX_QUEUE, walksBack, beyondKeep, descentStart, digSpotBack, deepSpot, noteDigSpot, dropDigSpot, noteDrowning, awayFromDrownings, DEEP_BAND, RESUME_WINDOW_MS, BACKOFF_CAP, shouldEmpty, produceStep, acquireWorld, indexChest, upkeep, wearArmour, chase, makeBlockNear, presentTypes, nearestOutside, topTargets, noPathAge, chunkKey, shiftLeash, anchorOf, backoff, care, hitsNote, waitSafe, supportStock, addSupports, projectPlaced, projectChests, projectOwner, dropDown, shaftSteps, ironIngots, storedBread, unarm, pathTool, ensureTool, toolsToMake, underBase, outOfBase, wetColumn, descentColumn, shaftWet, toBand, helpOnce, projectMaterials, nightShelter, SCHEMATIC_DIR, goNear, settledGoto, useSettledGoto, tailFrom, lightUp, lightCandidates, spawnerTorchSpot, shaftTorchDue, rimTorchDue, explore, layerOrder, stairRing, BotRunner, NAME_RE, VALIDATE, ENCHANTABLE, KEEP, keptOf, JOBS, unsafeDig, sealFluids, Cancelled, needsWood, digAt, openChest, guardDigs, safeMovements, tossJunk, NATURAL, TIDY_DIG, unpillar, clearStray, treeLog, partnerOf, depositList, chestAway};
+module.exports = {gearPoint, gearOwned, gearSources, MAX_QUEUE, walksBack, beyondKeep, descentStart, digSpotBack, deepSpot, noteDigSpot, dropDigSpot, noteDrowning, awayFromDrownings, DEEP_BAND, RESUME_WINDOW_MS, BACKOFF_CAP, shouldEmpty, produceStep, acquireWorld, indexChest, upkeep, wearArmour, chase, makeBlockNear, presentTypes, nearestOutside, topTargets, noPathAge, chunkKey, shiftLeash, anchorOf, backoff, care, hitsNote, waitSafe, supportStock, addSupports, projectPlaced, projectChests, projectOwner, dropDown, shaftSteps, ironIngots, storedBread, unarm, pathTool, ensureTool, toolsToMake, underBase, outOfBase, wetColumn, descentColumn, dryColumnNear, shaftWet, toBand, helpOnce, projectMaterials, nightShelter, SCHEMATIC_DIR, goNear, settledGoto, useSettledGoto, tailFrom, lightUp, lightCandidates, spawnerTorchSpot, shaftTorchDue, rimTorchDue, explore, layerOrder, stairRing, BotRunner, NAME_RE, VALIDATE, ENCHANTABLE, KEEP, keptOf, JOBS, unsafeDig, sealFluids, Cancelled, needsWood, digAt, openChest, guardDigs, safeMovements, tossJunk, NATURAL, TIDY_DIG, unpillar, clearStray, treeLog, partnerOf, depositList, chestAway};
