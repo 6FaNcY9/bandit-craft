@@ -571,6 +571,10 @@ class BotRunner {
   // this now" instead of waiting behind earlier clicks.
   // first: the job goes ahead of the running one, which is interrupted and goes on afterwards (as after a death).
   enqueue(type, args = {}, {replace = false, first = false} = {}) {
+    // The same shift ordered again while it runs goes on: bot1's and bot2's agents ordered theirs every minute, and
+    // each order stopped and restarted it (57 restarts in 30 min, main server 2026-10-20).
+    const cur = this.current;
+    if (replace && type === 'shift' && cur?.type === type && !cur.cancelled && !this.queue.length && JSON.stringify(cur.args) === JSON.stringify(VALIDATE.shift(args))) return;
     if (replace && type !== 'stop' && type !== 'remove') {
       this.dropQueue();
       this.stoppedAt = Date.now();
@@ -2164,8 +2168,10 @@ async function collect(r, job, matching, count, what) {
   if (!ids.length) throw new Error(`unknown block: ${what}`);
   const ore = names.some((n) => n.endsWith('_ore'));
   const wood = names.every((n) => /_(log|stem)$/.test(n));
-  const leash = wood ? WOOD_LEASH : LEASH;
   const range = ore || wood ? 128 : 64; // the bot sees every block within its view distance (no anti-xray)
+  // An ore shift as far as the bot sees: at 64 the base's coal was mined out and bot1 found none for 30 min while
+  // coal 64-128 out was in sight (main server 2026-10-20).
+  const leash = wood ? WOOD_LEASH : ore ? range : LEASH;
   const band = bot.game?.dimension?.endsWith('overworld') !== false ? ORE_BAND[matching.find((n) => ORE_BAND[n])] : null;
   let explored = 0, descents = 0, left = 0;
   if (names.some((n) => ORE_BAND[n.replace(/^deepslate_/, '')])) await fetchWood(r, job);

@@ -801,6 +801,20 @@ assert.deepStrictEqual(runner.supplyChest, {x: 1, y: 2, z: 3});
   q.enqueue('shaft', shaft, {replace: true});
   assert.deepStrictEqual(q.queue.map((j) => j.type), ['shaft'], 'the same shaft again, after the stop');
 }
+{
+  // The same shift ordered again with replace while it runs goes on; another shift replaces it (2026-10-20).
+  const q = new BotRunner('bot2', {host: 'x', port: 1, log: () => {}, world: null, protectedAreas: []});
+  q.pump = () => {};
+  q.cancel = () => { if (q.current) q.current.cancelled = true; };
+  const shift = {block: 'stone', x: -271, y: 66, z: -214};
+  q.enqueue('shift', shift);
+  q.current = q.queue.shift();
+  q.enqueue('shift', shift, {replace: true});
+  assert.ok(!q.current.cancelled && !q.queue.length, 'the same shift again: it goes on');
+  q.enqueue('shift', {...shift, block: 'coal_ore'}, {replace: true});
+  assert.ok(q.current.cancelled);
+  assert.deepStrictEqual(q.queue.map((j) => j.args.block), ['coal_ore'], 'another shift replaces it');
+}
 // Block claims: a second bot cannot take a block the first one holds.
 const {WorldModel} = require('./world');
 const claims = new WorldModel();
